@@ -1,0 +1,10 @@
+*.iml
+.idea
+.idea/*
+data
+model
+log
+*.md
+tmp
+*__pycache__*
+*.init
