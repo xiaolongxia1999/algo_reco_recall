@@ -20,7 +20,8 @@ from utils.time_util import timing
 from conf.system import PathConfig
 
 @timing
-def distribute_ann_search_faiss(df, top_n, id_col, feature_col, similar_id_col, similar_score_col, recall_partition,
+def distribute_ann_search_faiss(df, top_n, id_col, recall_partition,feature_col='features',
+                                similar_id_col='similar_ids', similar_score_col='similar_scores',
                                 l2_normalize=True, partitions=20):
     """
     向量获取最近邻，user向量获取相似用户, item向量获取相似物品
@@ -52,9 +53,9 @@ def distribute_ann_search_faiss(df, top_n, id_col, feature_col, similar_id_col, 
         df = df.withColumn(feature_col, l2(feature_col))
 
     # 构建索引
-    user_vectors = df.select(id_col, feature_col).collect()
-    user_ids = [row.user_id for row in user_vectors]
-    vectors = np.array([row.features for row in user_vectors], dtype='float32')
+    vectors_local = df.select(id_col, feature_col).collect()
+    ids = [row[id_col] for row in vectors_local]
+    vectors = np.array([row.features for row in vectors_local], dtype='float32')
 
     dimension = vectors.shape[1]
     index = faiss.IndexFlatIP(dimension)
@@ -64,8 +65,7 @@ def distribute_ann_search_faiss(df, top_n, id_col, feature_col, similar_id_col, 
     # faiss向量序列化
     index_bytes = faiss.serialize_index(index).tobytes()  # 序列化索引
     vectors_bytes = vectors.tobytes()
-    vectors_shape = vectors.shape
-    user_ids_broadcast = df.sparkSession.sparkContext.broadcast(user_ids)
+    ids_broadcast = df.sparkSession.sparkContext.broadcast(ids)
     print(f"index memory size: {sys.getsizeof(vectors_bytes)/1024**2:.1f}MB")
 
     schema = T.StructType([
@@ -83,26 +83,26 @@ def distribute_ann_search_faiss(df, top_n, id_col, feature_col, similar_id_col, 
         index = faiss.deserialize_index(
             np.frombuffer(index_bytes, dtype='uint8')
         )
-        user_ids = user_ids_broadcast.value
+        ids = ids_broadcast.value
 
         searched = 0
         batch_size = 10000
-        user_id_list, sim_id_list, sim_score_list= [], [], []
+        id_list, sim_id_list, sim_score_list= [], [], []
         rank_list = []
         while searched <= pdf.shape[0]:
             vecs = pdf[feature_col].iloc[searched: searched+batch_size].values.tolist()
             D, I = index.search(np.array(vecs), top_n + 1)
             for i in range(len(D)):
-                sim_id = [user_ids[j] for j in I[i][1:]]   # 排除自己
+                sim_id = [ids[j] for j in I[i][1:]]   # 排除自己
                 sim_id_list.extend(sim_id)
                 sim_score_list.extend(D[i][1:])
-                user_id = pdf.iloc[searched + i][id_col]
-                user_id_list.extend([user_id] * len(sim_id))
+                id_val = pdf.iloc[searched + i][id_col]
+                id_list.extend([id_val] * len(sim_id))
                 rank_list.extend([i+1 for i in range(len(sim_id))])
             searched += batch_size
 
         return pd.DataFrame({
-            id_col: user_id_list,
+            id_col: id_list,
             similar_id_col: sim_id_list,
             similar_score_col: sim_score_list,
             'rank': rank_list

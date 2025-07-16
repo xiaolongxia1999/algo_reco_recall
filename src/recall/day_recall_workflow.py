@@ -5,25 +5,17 @@
 @Description: 
 """
 import os.path as osp
-import sys
-import math
-import json
-from collections import defaultdict
 
-import faiss
 import numpy as np
-import pandas as pd
-from pyspark.sql.functions import pandas_udf, PandasUDFType
-from pyspark.sql import types as T
 from pyspark.sql import functions as F
-from utils.time_util import timing
 
 from spark_util import _init_spark
-from recall.als import get_user_item_embedding
+from recall.als import get_user_item_embedding, build_rating
 from recall.ann_search import distribute_ann_search_faiss
-from recall.ucf import ucf
-from recall.icf import icf
+from recall.route.ucf import ucf
+from recall.route.icf import icf
 from conf.system import PathConfig
+from recall.core import data_loader
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
@@ -62,44 +54,113 @@ def _save(df, cols, table, mode='overwrite'):
     print(f"save to table `{table}` succeed!")
 
 
+def _read_parquet_data(path, spark):
+    return spark.read.parquet(path)
+
 def _read_config(iteration):
     from utils import common_util
     cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
     config = common_util.read_yml_as_dict(cf_path)
     return config
 
+def get_user_history(df, id_col, item_col, rating_col, time_col):
+    # todo: 填充时注意，agg_cols都是填充完的，否则collect_list会打乱顺序
+    df = df.fillna('-', subset=[time_col])
 
-def pipeline():
+    agg_exprs = []
+    agg_cols = [item_col, rating_col, time_col]
+    for col in agg_cols:
+        expr = F.collect_list(F.col(col)).alias(col)
+        agg_exprs.append(expr)
+    df_user_hist = df.groupby(id_col).agg(*agg_exprs)
+    df_user_hist = df_user_hist.withColumnRenamed(item_col, 'item_list')
+    return df_user_hist
+
+
+def run():
     output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
-    table =
+    table = None
+    iteration = 'recall_als_2507'
+    dt = '2025-07-01'
+
     spark = _init_spark()
 
-    df_behavior =
+    cfg = _read_config(iteration)
 
-    u_emb_path, i_emb_path = get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_iter=1, reg_param=0.01,
-                            test_ratio=0.05, rating_col="rating", cold_start_strategy="drop")
+    data_cfg = cfg.data
+    user_col = data_cfg.input_cols.user_col
+    item_col = data_cfg.input_cols.item_col
+    ts_col = data_cfg.input_cols.click_ts_col
 
-    u_similar_path = distribute_ann_search_faiss(df, top_n, id_col, feature_col, similar_id_col, similar_score_col, recall_partition)
-    i_similar_path = distribute_ann_search_faiss(df, top_n, id_col, feature_col, similar_id_col, similar_score_col, recall_partition)
+    filter_expr = data_cfg.interest_expr
 
+    als_cfg = cfg.als
+    rank = int(als_cfg.rank)
+    max_iter = int(als_cfg.max_iter)
+    weights = als_cfg.weights
+    reg_param = float(als_cfg.reg_param)
+    test_ratio = float(als_cfg.test_ratio)
+    cold_start_strategy = als_cfg.cold_start_strategy
 
-    ucf_save_path = ucf(df_behavior, u_emb_path)
+    ucf_cfg = cfg.route.ucf
+    ucf_topn = ucf_cfg.ann_search.top_n
+    ucf_route = ucf_cfg.name
 
-    icf_save_path = icf(df_behavior, i_emb_path)
+    icf_cfg = cfg.route.icf
+    icf_topn = icf_cfg.ann_search.top_n
+    icf_route = icf_cfg.name
+    icf_recent_n = icf_cfg.recent_n
+
+    # 预定义列,中间数据流转用
+    # similar_id_col = 'similar_ids'
+    # similar_score_col = 'similar_scores'
+    rating_col ='rating'
+
+    # todo: 换成jdbc读取
+    spark = _init_spark()
+    input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
+                                           scale=True)
+
+    df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
+
+    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+
+    u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
+                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
+
+    df_simliar_user = _read_parquet_data(u_emb_path, spark)
+    df_simliar_item = _read_parquet_data(i_emb_path, spark)
+    u_similar_path = distribute_ann_search_faiss(df_simliar_user, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features')
+    i_similar_path = distribute_ann_search_faiss(df_simliar_item, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features')
+
+    ucf_save_path = ucf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
+                        item_id_col=item_col, output_col='post_list', limit=ucf_cfg.limit, ann_search_path=u_similar_path,
+                        recall_partition=ucf_route)
+
+    icf_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
+                        item_id_col=item_col, output_col='post_list', limit=icf_cfg.limit, ann_search_path=i_similar_path,
+                        recall_partition=icf_route, recent_n=icf_recent_n)
 
     df_recall_result_paths = [ucf_save_path, icf_save_path]
 
     df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
-    _save(df_merge, output_cols, table, mode='overwrite')
+    # df_merge.toPandas().to_excel('/tmp/11.xlsx')
+    save_path = 'file://' + osp.join(PathConfig.DATA_DIR, 'recall_result')
+    df_merge.write.mode('overwrite').parquet(save_path)
+
+    def remove_persist():
+        # todo: 去除磁盘中的中间数据
+        import shutil
+        pass
+
+    # # todo: 写入逻辑
+    # _save(df_merge, output_cols, table, mode='overwrite')
 
 if __name__ == '__main__':
 
-    # 计算相似度
-    distribute_ann_search_faiss()
-
     # 召回pipeline
-    pipeline()
+    run()
 
     # 计算ucf召回列表
 

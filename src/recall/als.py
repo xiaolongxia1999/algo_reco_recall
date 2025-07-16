@@ -20,46 +20,13 @@ from pyspark.ml.feature import IndexToString
 
 from conf.system import PathConfig
 
-spark = (SparkSession.builder
-         .config("spark.executor.memory", "24g")
-         .config("spark.driver.memory", "4g")
-         .config("spark.executor.cores", "8")
-         .config("spark.executor.instances", "2")
-         .config("spark.sql.shuffle.partitions", "64")
-         .config("spark.default.parallelism", "64")
-         .config("spark.memory.fraction", "0.8")
-         .config("spark.memory.storageFraction", "0.3")
-         .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
-         .config("spark.kryoserializer.buffer.max", "512m")
-         .enableHiveSupport().getOrCreate())
 
-def _read_data(cols=[]):
-    path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah曝光表.xlsx'
-    pdf = pd.read_excel(path)
-    headers = pdf.columns.tolist()
-    sc = spark.sparkContext
-    df = sc.parallelize(pdf.values.tolist()).toDF(headers)
-    if cols:
-        df = df.select(*cols)
-    return df
-
-def _read_data_random(user_num, item_num, rating_num):
-    sc = spark.sparkContext
-    import random
-    user_ids = list(range(user_num))
-    items_ids = list(range(item_num))
-
-    ratings = [(random.choice(user_ids), random.choice(items_ids), 1) for i in range(int(rating_num))]
-    ratings_df = sc.parallelize(ratings).toDF(['user_id', 'post_id', 'is_click'])
-    for i in ['user_id', 'post_id']:
-        ratings_df = ratings_df.withColumn(i, F.col(i).cast('string'))
-    return ratings_df
-
-
-def build_rating(df, weights={}, output_col='rating'):
+def build_rating(df, weights={}, output_col='rating', filter_expr=None):
+    if filter_expr:
+        df = df.where(filter_expr)
     if weights:
         weight_cols = [F.col(col) * score for col, score in weights.items()]
-        expr = functools.reduce(lambda x, y: x * y, weight_cols)
+        expr = functools.reduce(lambda x, y: x + y, weight_cols)
         df = df.withColumn(output_col, expr)
     return df
 
@@ -104,7 +71,8 @@ def recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col,
     u2i = _invert_id(user_rec)
     return u2i
 
-def get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_iter=1, reg_param=0.01,
+
+def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1, reg_param=0.01,
                          test_ratio=0.05, rating_col="rating", cold_start_strategy="drop"):
 
     # rank = 10   # 隐向量维度
@@ -118,10 +86,8 @@ def get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_
     # weights = {'is_click': 1.0} # 评分矩阵的权重(各label加权), k:列名; value: 权重
     # test_ratio = 0.05           # 不适合太大，这部分拿不到向量
 
-    ratings = build_rating(input_df, weights, output_col=rating_col)
-
     # id转换成bigint
-    index_df, m_indexer, output_cols = convert_to_long(ratings, input_cols=[user_col, item_col])
+    index_df, m_indexer, output_cols = convert_to_long(df_ratings, input_cols=[user_col, item_col])
 
     dtrain, dtest = index_df.randomSplit([1 - test_ratio, test_ratio])
 
@@ -149,9 +115,27 @@ def get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_
     u_savepath = os.path.join(PathConfig.DATA_DIR, 'user_vec')
     i_savepath = os.path.join(PathConfig.DATA_DIR, 'item_vec')
     model_path = os.path.join(PathConfig.MODEL_DIR, 'als')
-    model.userFactors.write.format('parquet').mode('overwrite').save(u_savepath)
-    model.itemFactors.write.format('parquet').mode('overwrite').save(i_savepath)
-    model.save(model_path)
+
+    def get_vectors(model):
+        user_vec = model.userFactors
+        item_vec = model.itemFactors
+
+        u_labels = m_indexer.labelsArray[0]
+        u_idx_back = IndexToString(inputCol='id', outputCol=user_col, labels=u_labels)
+        i_labels = m_indexer.labelsArray[1]
+        i_idx_back = IndexToString(inputCol='id', outputCol=item_col, labels=i_labels)
+
+        user_vec_back = u_idx_back.transform(user_vec).select(user_col, 'features')
+        item_vec_back = i_idx_back.transform(item_vec).select(item_col, 'features')
+        return user_vec_back, item_vec_back
+
+    user_vec, item_vec = get_vectors(model)
+
+    user_vec.write.format('parquet').mode('overwrite').save(u_savepath)
+    item_vec.write.format('parquet').mode('overwrite').save(i_savepath)
+
+    # todo: 把model.userFactors和model.itemFactors的id列转回string(用indexer)
+    model.write().overwrite().save(model_path)
     print(f"model saved: [{model_path}]\n"
           f"user embedding saved: [{u_savepath}]"
           f"item embedding saved: [{i_savepath}]")
@@ -159,14 +143,33 @@ def get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_
 
     return u_savepath, i_savepath
 
+
 def test():
     # input_df = _read_data(cols)
 
-    input_df = _read_data_random(100, 30, 1e3)
+    rank = 10   # 隐向量维度
+    max_iter = 1
+    reg_param = 0.01
+    user_col = "user_id"
+    item_col = "post_id"
+    score_cols = ['is_click']
+    rating_col = "rating"
+    cold_start_strategy = "drop"
+    weights = {'is_click': 1.0} # 评分矩阵的权重(各label加权), k:列名; value: 权重
+    test_ratio = 0.05           # 不适合太大，这部分拿不到向量
 
+    from recall.core.data_loader import _read_data_random
+    from spark_util import _init_spark
+    spark = _init_spark()
 
+    input_df = _read_data_random(100, 30, 1e3, spark)
+
+    get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_iter=1, reg_param=0.01,
+                             test_ratio=0.05, rating_col=rating_col, cold_start_strategy="drop")
 
 
 if __name__ == '__main__':
 
-    train()
+    # train()
+
+    test()

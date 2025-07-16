@@ -9,18 +9,20 @@ import os
 import json
 from collections import defaultdict
 
+import pandas as pd
 from pyspark.sql import functions as F
 
 from conf.system import PathConfig
 from spark_util import _init_spark
 
 
-def ucf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_col, similar_id_col, similar_score_col, output_col, limit, ann_search_path, recall_partition='ucf'):
+def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='ucf',
+        similar_id_col='similar_ids', similar_score_col='similar_scores'):
     # dt = '2025-07-01'
     # id_col = 'user_id'
     # behave_col = 'item_list'
     # rating_col = 'ratings'
-    # expo_time_col = 'exposure_timestamp'    # 曝光时间
+    # time_col = 'exposure_timestamp'    # 曝光时间
     # similar_score_col = 'similarity_score'
     # output_col = 'post_list'     # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
     # limit = 100                    # 最多召回数
@@ -36,9 +38,12 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_
     # [user_id, similar_user_id, similarity_score]
     df_similar = spark.read.parquet(ann_search_path)
 
-    df_joined = df_behavior.join(df_similar, on=id_col, how='left').drop(df_similar[id_col])
+    # df_joined = df_behavior.join(df_similar, on=id_col, how='left').drop(df_similar[id_col])
+
+    df_joined = df_similar.join(df_behavior, on=df_similar[similar_id_col]==df_behavior[id_col], how='left').drop(df_behavior[id_col])
 
     def calc_score(pdf):
+        id_val = str(pdf.iloc[0][id_col])
         dic_score = defaultdict(lambda :[0.0, 0.0])
         for idx, row in pdf.iterrows():
             similarity = row[similar_score_col]
@@ -51,12 +56,19 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_
         for item_id in dic_score:
             recall_score[item_id] = float(dic_score[item_id][0] / dic_score[item_id][1])
 
+            if str(recall_score[item_id]).lower() == 'nan':
+                raise ValueError(f'err: {id_val}, fz: {dic_score[item_id][0]}, fm: {dic_score[item_id][1]}')
+
         trunc_map = sorted(recall_score.items(), key=lambda x:x[1], reverse=True)[:limit]
         json_str = json.dumps(dict(trunc_map))
-        return json_str
+        pdf_res = pd.DataFrame([{id_col: id_val, output_col: json_str}])
+        return pdf_res
+
 
     schema = f"{id_col} string,{output_col} string"
     df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)
+    df_res = df_res.withColumn(id_col, F.col(id_col).cast('string'))
+
     # 召回路、创建、修改时间
     df_res = df_res.withColumn('recall_partition', F.lit(recall_partition))
     df_res = df_res.withColumn('dt', F.lit(dt))

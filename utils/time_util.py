@@ -12,6 +12,8 @@ import datetime
 import time
 import functools
 
+from lib import log
+
 
 def readable_time_string(format='%y%m%d-%H%M%S-%f') -> str:
     """
@@ -196,4 +198,25 @@ def timing(func):
         second = int(duration % 60)
         print(f"函数 {func.__name__} 执行耗时: {hour}时{minute}分{second}秒")
         return result
+    return wrapper
+
+
+def _run_time(func):  # 耗时装饰器
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        log.logger.debug(f'===== {func.__name__} start =====')
+        stime = datetime.datetime.now()
+        log.logger.debug(f'start time: {stime}')
+        for k, v in kwargs.items():
+            log.logger.debug(f'func arg: {k}: {v}')
+        df = func(*args, **kwargs)
+        etime = datetime.datetime.now()
+        log.logger.debug(f'end time: {stime}')
+        hour = (etime - stime).seconds // 3600
+        minute = ((etime - stime).seconds % 3600) // 60
+        second = (etime - stime).seconds % 60
+        log.logger.debug(f'runtime: {hour}h{minute}m{second}s')
+        log.logger.debug(f'===== {func.__name__} end =====')
+        return df
+
     return wrapper

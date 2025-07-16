@@ -9,19 +9,20 @@ import os
 import json
 from collections import defaultdict
 
+import pandas as pd
 from pyspark.sql import functions as F
 
 from conf.system import PathConfig
-from spark_util import _init_spark
 
 
-def icf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_col, similar_id_col, similar_score_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20):
+def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20,
+        similar_id_col='similar_ids', similar_score_col='similar_scores'):
 
     # dt = '2025-07-01'
     # id_col = 'user_id'
     # item_id_col = 'item_id'
     # behave_col = 'item_list'
-    # expo_time_col = 'exposure_timestamp'  # 曝光时间
+    # time_col = 'exposure_timestamp'  # 曝光时间
     # rating_col = 'ratings'
     # similar_id_col = 'similar_ids'  # 返回结果列:相似id列表
     # similar_score_col = 'similar_scores'  # 返回结果列:相似id列表，对应相似分
@@ -38,6 +39,11 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_
     # [user_id, similar_ids, similar_scores]
     df_similar = spark.read.parquet(ann_search_path)
 
+    df_similar = df_similar.groupby(item_id_col).agg(
+        F.collect_list(similar_id_col).alias(similar_id_col),
+        F.collect_list(similar_score_col).alias(similar_score_col),
+    )
+
     def recent_behavior_history(df, n):
         # todo: 最近浏览的的topN物品阶截断
         @F.udf(returnType='array<int>')
@@ -50,24 +56,41 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_
         udf1 = F.udf(get_recent_element, returnType='array<string>')
         udf2 = F.udf(get_recent_element, returnType='array<float>')
 
-        df = df.withColumn('indice', get_recent_index(F.col(expo_time_col), F.lit(recent_n)))
+        df = df.withColumn('indice', get_recent_index(F.col(time_col), F.lit(n)))
         df = df.withColumn(behave_col, udf1(F.col(behave_col), F.col('indice')))
         df = df.withColumn(rating_col, udf2(F.col(rating_col), F.col('indice')))
-        return df.drop('indice', expo_time_col)
+        return df.drop('indice', time_col)
 
     df_behavior_latest = recent_behavior_history(df_behavior, recent_n)
-    df_behavior_explode = df_behavior_latest.select(
-        id_col, F.explode(behave_col).alias(item_id_col), F.explode(rating_col).alias(rating_col)
+
+    @F.udf(returnType='map<string, float>')
+    def _zip(arr1, arr2):
+        return dict(zip(arr1, arr2))
+
+    df_behavior_zip = df_behavior_latest.withColumn('dic', _zip(behave_col, rating_col))
+    # df_behavior_zip = df_behavior_latest.withColumn('dic', F.arrays_zip(behave_col, rating_col))
+    df_behavior_explode = df_behavior_zip.select(
+        id_col, F.explode('dic').alias(item_id_col, rating_col)
     )
 
-    df_joined = df_behavior_explode.join(df_similar, on=item_id_col, how='left').drop(df_similar[item_id_col])
+    df_joined = (df_behavior_explode.join(df_similar, on=item_id_col, how='left')
+                 .drop(df_similar[item_id_col]))
 
     def calc_score(pdf):
+        id_val = str(pdf.iloc[0][id_col])
         dic_score = defaultdict(lambda: [0.0, 0.0])
         for idx, row in pdf.iterrows():
             rating = row[rating_col]
             similar_items = row[similar_id_col]
             similar_scores = row[similar_score_col]
+
+            if similar_items is None or similar_scores is None:
+                similar_items = []
+                similar_scores = []
+
+            # if len(similar_items)==0 or len(similar_scores)==0:
+            #     raise Exception(f'err: {id_val}, sids: {similar_items}, si_scores: {similar_scores}')
+
             dic = dict(zip(similar_items, similar_scores))
             for k, v in dic.items():
                 dic_score[k][0] += rating * v
@@ -79,7 +102,13 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_
 
         trunc_map = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)[:limit]
         json_str = json.dumps(dict(trunc_map))
-        return json_str
+        pdf_res = pd.DataFrame([{id_col: id_val, output_col: json_str}])
+        return pdf_res
+
+    def _test():
+        pdf = df_joined.where(' user_id=72349980 ').toPandas()
+        pdf1 = calc_score(pdf)
+    _test()
 
     schema = f"{id_col} string,{output_col} string"
     df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)
@@ -93,6 +122,6 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_
     save_path = os.path.join(PathConfig.DATA_DIR, 'icf_result')
     df_res.write.mode('overwrite').parquet(save_path)
     print(f"icf result saved: [{save_path}]")
-    return df_res
+    return save_path
 
 

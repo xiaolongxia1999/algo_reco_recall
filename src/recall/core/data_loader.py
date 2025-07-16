@@ -1,0 +1,68 @@
+# -*- coding: utf-8 -*-
+"""
+@Author:    chengliang
+@Time:      2025/7/16 14:52
+@Description: 
+"""
+import os.path
+import random
+import pandas as pd
+
+from pyspark.sql import functions as F
+
+from conf.system import PathConfig
+
+
+def _read_data_test(cols=[], spark=None, scale=False):
+    # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah曝光表.xlsx'
+    # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah推荐日志表.xlsx'
+    path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah推荐日志表.xlsx'
+    pdf = pd.read_excel(path).iloc[:20]
+    headers = pdf.columns.tolist()
+    sc = spark.sparkContext
+    df = sc.parallelize(pdf.values.tolist()).toDF(headers)
+    if cols:
+        df = df.select(*cols)
+    if scale:
+        replicas = 3
+        scale_times = replicas * len(pdf)
+        # pdf1 = pd.concat([pdf]*replicas, axis=0)
+        # df1 = sc.parallelize(pdf1.values.tolist()).toDF(headers).select('user_id', 'i')
+        df1 = sc.parallelize([[1]] * scale_times).toDF(['num'])
+
+        df = df.crossJoin(df1).drop(df1['num'])
+        print(f"scale times: {scale_times}")
+        df = df.withColumn('user_id', F.col('user_id').cast('string')).withColumn('user_id', F.col('post_id').cast('string'))
+
+        @F.udf(returnType='string')
+        def modify(c):
+            return c + str(random.randint(0, scale_times))
+        @F.udf(returnType='long')
+        def add_time(c):
+            return c + random.randint(0, 100000)
+        for c in ['user_id', 'post_id']:
+            df = df.withColumn(c, modify(c))
+        df = df.withColumn('click_timestamp', add_time('click_timestamp'))
+
+        save_path = os.path.join(PathConfig.DATA_DIR, 'temp_data')
+        df.write.mode('overwrite').parquet(save_path)
+
+        df = spark.read.parquet(save_path)
+        scnt = df.count()
+        ucnt = df.select('user_id').distinct().count()
+        icnt = df.select('post_id').distinct().count()
+        print(f"temp data, sample cnt {scnt}, user cnt {ucnt}, item cnt {icnt}, save path: {save_path}")
+
+    return df
+
+
+def _read_data_gen(user_num, item_num, rating_num, spark=None):
+    sc = spark.sparkContext
+    user_ids = list(range(user_num))
+    items_ids = list(range(item_num))
+
+    ratings = [(random.choice(user_ids), random.choice(items_ids), 1) for i in range(int(rating_num))]
+    ratings_df = sc.parallelize(ratings).toDF(['user_id', 'post_id', 'is_click'])
+    for i in ['user_id', 'post_id']:
+        ratings_df = ratings_df.withColumn(i, F.col(i).cast('string'))
+    return ratings_df
