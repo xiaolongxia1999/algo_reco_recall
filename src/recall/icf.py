@@ -1,3 +1,98 @@
+# -*- coding: utf-8 -*-
+"""
+@Author:    chengliang
+@Time:      2025/7/14 09:47
+@Description: ICF(Item-based Collabration Filter)
+"""
 
+import os
+import json
+from collections import defaultdict
+
+from pyspark.sql import functions as F
+
+from conf.system import PathConfig
+from spark_util import _init_spark
+
+
+def icf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_col, similar_id_col, similar_score_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20):
+
+    # dt = '2025-07-01'
+    # id_col = 'user_id'
+    # item_id_col = 'item_id'
+    # behave_col = 'item_list'
+    # expo_time_col = 'exposure_timestamp'  # 曝光时间
+    # rating_col = 'ratings'
+    # similar_id_col = 'similar_ids'  # 返回结果列:相似id列表
+    # similar_score_col = 'similar_scores'  # 返回结果列:相似id列表，对应相似分
+    # recall_partition = 'icf'
+    #
+    # limit = 100  # 最多召回数
+    # recent_n = 20  # 最近的N条行为
+    # output_col = 'post_list'  # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
+    #
+    spark = df_behavior.sparkSession
+
+    # [user_id, item_list, ratings, expo_time_col]
+    # df_behavior = ...
+    # [user_id, similar_ids, similar_scores]
+    df_similar = spark.read.parquet(ann_search_path)
+
+    def recent_behavior_history(df, n):
+        # todo: 最近浏览的的topN物品阶截断
+        @F.udf(returnType='array<int>')
+        def get_recent_index(time_list, n):
+            return [idx for idx, _time in sorted(enumerate(time_list), key=lambda x: x[1], reverse=True)[:n]]
+
+        def get_recent_element(elements, indice):
+            return [elements[idx] for idx in indice]
+
+        udf1 = F.udf(get_recent_element, returnType='array<string>')
+        udf2 = F.udf(get_recent_element, returnType='array<float>')
+
+        df = df.withColumn('indice', get_recent_index(F.col(expo_time_col), F.lit(recent_n)))
+        df = df.withColumn(behave_col, udf1(F.col(behave_col), F.col('indice')))
+        df = df.withColumn(rating_col, udf2(F.col(rating_col), F.col('indice')))
+        return df.drop('indice', expo_time_col)
+
+    df_behavior_latest = recent_behavior_history(df_behavior, recent_n)
+    df_behavior_explode = df_behavior_latest.select(
+        id_col, F.explode(behave_col).alias(item_id_col), F.explode(rating_col).alias(rating_col)
+    )
+
+    df_joined = df_behavior_explode.join(df_similar, on=item_id_col, how='left').drop(df_similar[item_id_col])
+
+    def calc_score(pdf):
+        dic_score = defaultdict(lambda: [0.0, 0.0])
+        for idx, row in pdf.iterrows():
+            rating = row[rating_col]
+            similar_items = row[similar_id_col]
+            similar_scores = row[similar_score_col]
+            dic = dict(zip(similar_items, similar_scores))
+            for k, v in dic.items():
+                dic_score[k][0] += rating * v
+                dic_score[k][1] += v
+
+        recall_score = {}
+        for item_id in dic_score:
+            recall_score[item_id] = float(dic_score[item_id][0] / dic_score[item_id][1])
+
+        trunc_map = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)[:limit]
+        json_str = json.dumps(dict(trunc_map))
+        return json_str
+
+    schema = f"{id_col} string,{output_col} string"
+    df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)
+
+    # 召回路、创建、修改时间
+    df_res = df_res.withColumn('recall_partition', F.lit(recall_partition))
+    df_res = df_res.withColumn('dt', F.lit(dt))
+    for c in ['create_time', 'update_time']:
+        df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
+
+    save_path = os.path.join(PathConfig.DATA_DIR, 'icf_result')
+    df_res.write.mode('overwrite').parquet(save_path)
+    print(f"icf result saved: [{save_path}]")
+    return df_res
 
 

@@ -1,0 +1,69 @@
+# -*- coding: utf-8 -*-
+"""
+@Author:    chengliang
+@Time:      2025/7/14 09:47
+@Description: UCF(User-based Collabration Filter)
+"""
+
+import os
+import json
+from collections import defaultdict
+
+from pyspark.sql import functions as F
+
+from conf.system import PathConfig
+from spark_util import _init_spark
+
+
+def ucf(df_behavior, dt, id_col, behave_col, rating_col, expo_time_col, item_id_col, similar_id_col, similar_score_col, output_col, limit, ann_search_path, recall_partition='ucf'):
+    # dt = '2025-07-01'
+    # id_col = 'user_id'
+    # behave_col = 'item_list'
+    # rating_col = 'ratings'
+    # expo_time_col = 'exposure_timestamp'    # 曝光时间
+    # similar_score_col = 'similarity_score'
+    # output_col = 'post_list'     # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
+    # limit = 100                    # 最多召回数
+    #
+    # recall_partition = 'ucf'        # 召回路名
+
+
+    spark = df_behavior.sparkSession
+
+    # [user_id, item_list, ratings, exposure_timestamp]
+    # df_behavior = ...
+
+    # [user_id, similar_user_id, similarity_score]
+    df_similar = spark.read.parquet(ann_search_path)
+
+    df_joined = df_behavior.join(df_similar, on=id_col, how='left').drop(df_similar[id_col])
+
+    def calc_score(pdf):
+        dic_score = defaultdict(lambda :[0.0, 0.0])
+        for idx, row in pdf.iterrows():
+            similarity = row[similar_score_col]
+            dic = dict(zip(row[behave_col], row[rating_col]))
+            for k,v in dic.items():
+                dic_score[k][0] += similarity * v
+                dic_score[k][1] += similarity
+
+        recall_score = {}
+        for item_id in dic_score:
+            recall_score[item_id] = float(dic_score[item_id][0] / dic_score[item_id][1])
+
+        trunc_map = sorted(recall_score.items(), key=lambda x:x[1], reverse=True)[:limit]
+        json_str = json.dumps(dict(trunc_map))
+        return json_str
+
+    schema = f"{id_col} string,{output_col} string"
+    df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)
+    # 召回路、创建、修改时间
+    df_res = df_res.withColumn('recall_partition', F.lit(recall_partition))
+    df_res = df_res.withColumn('dt', F.lit(dt))
+    for c in ['create_time', 'update_time']:
+        df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
+
+    save_path = os.path.join(PathConfig.DATA_DIR, 'ucf_result')
+    df_res.write.mode('overwrite').parquet(save_path)
+    print(f"ucf result saved: [{save_path}]")
+    return save_path

@@ -1,3 +1,5 @@
+--服务端埋点，不带session_id
+
 --todo:目前trace_id不是feed项级别,而是请求级别,根据session_id+user_id+post_id去重得到样本
 --todo: following tab下也有feed流（熟人推荐）后续补充
 --todo: 数据统计：统计下各页面的点击、点赞、评论数（即来源）；分帖子、视频的曝光转化情况；分新老用户的转化；分活跃类型的转化
@@ -46,10 +48,11 @@ select t_expo.uuid               as uuid
       ,pray_time
       ,case when t_comment.uuid is not null then 1 else 0 end  as is_comment
       ,comment_time
-from (select uuid,user_id,event_time,post_id,tab_type,post_type
-      from buried
-      where current_page_name = 'ummah'
-            and button_name = 'ummah_post_expo'
+from (
+    select uuid,user_id,event_time,post_id,tab_type,post_type
+    from buried
+    where current_page_name = 'ummah'
+        and button_name = 'ummah_post_expo'
 ) t_expo
 -- 点击进详情页
 left join (
