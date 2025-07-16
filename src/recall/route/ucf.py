@@ -47,7 +47,10 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         dic_score = defaultdict(lambda :[0.0, 0.0])
         for idx, row in pdf.iterrows():
             similarity = row[similar_score_col]
-            dic = dict(zip(row[behave_col], row[rating_col]))
+            dic = {}
+            if row[behave_col] is not None and row[rating_col] is not None:
+                dic = dict(zip(row[behave_col], row[rating_col]))
+
             for k,v in dic.items():
                 dic_score[k][0] += similarity * v
                 dic_score[k][1] += similarity
