@@ -16,8 +16,8 @@ from conf.system import PathConfig
 def _read_data_test(cols=[], spark=None, scale=False):
     # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah曝光表.xlsx'
     # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah推荐日志表.xlsx'
-    path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah推荐日志表.xlsx'
-    pdf = pd.read_excel(path).iloc[:20]
+    path = '/home/ec2-user/chengliang/muslim_reco_recall/data/ummah推荐日志表.xlsx'
+    pdf = pd.read_excel(path).iloc[:500]
     headers = pdf.columns.tolist()
     sc = spark.sparkContext
     df = sc.parallelize(pdf.values.tolist()).toDF(headers)
@@ -45,7 +45,7 @@ def _read_data_test(cols=[], spark=None, scale=False):
         df = df.withColumn('click_timestamp', add_time('click_timestamp'))
 
         save_path = os.path.join(PathConfig.DATA_DIR, 'temp_data')
-        df.write.mode('overwrite').parquet(save_path)
+        df.repartition(32).write.mode('overwrite').parquet(save_path)
 
         df = spark.read.parquet(save_path)
         scnt = df.count()
