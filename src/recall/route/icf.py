@@ -105,10 +105,10 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         pdf_res = pd.DataFrame([{id_col: id_val, output_col: json_str}])
         return pdf_res
 
-    def _test():
-        pdf = df_joined.where(' user_id=72349980 ').toPandas()
-        pdf1 = calc_score(pdf)
-    _test()
+    # def _test():
+    #     pdf = df_joined.where(' user_id=72349980 ').toPandas()
+    #     pdf1 = calc_score(pdf)
+    # _test()
 
     schema = f"{id_col} string,{output_col} string"
     df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)

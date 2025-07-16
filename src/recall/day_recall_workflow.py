@@ -157,10 +157,83 @@ def run():
     # # todo: 写入逻辑
     # _save(df_merge, output_cols, table, mode='overwrite')
 
+
+def restore():
+    output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
+    table = None
+    iteration = 'recall_als_2507'
+    dt = '2025-07-01'
+
+    cfg = _read_config(iteration)
+
+    data_cfg = cfg.data
+    user_col = data_cfg.input_cols.user_col
+    item_col = data_cfg.input_cols.item_col
+    ts_col = data_cfg.input_cols.click_ts_col
+
+    filter_expr = data_cfg.interest_expr
+
+    als_cfg = cfg.als
+    rank = int(als_cfg.rank)
+    max_iter = int(als_cfg.max_iter)
+    weights = als_cfg.weights
+    reg_param = float(als_cfg.reg_param)
+    test_ratio = float(als_cfg.test_ratio)
+    cold_start_strategy = als_cfg.cold_start_strategy
+
+    ucf_cfg = cfg.route.ucf
+    ucf_topn = ucf_cfg.ann_search.top_n
+    ucf_route = ucf_cfg.name
+
+    icf_cfg = cfg.route.icf
+    icf_topn = icf_cfg.ann_search.top_n
+    icf_route = icf_cfg.name
+    icf_recent_n = icf_cfg.recent_n
+
+    # 预定义列,中间数据流转用
+    # similar_id_col = 'similar_ids'
+    # similar_score_col = 'similar_scores'
+    rating_col = 'rating'
+
+    # todo: 换成jdbc读取
+    spark = _init_spark()
+
+    input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
+                                           scale=True)
+
+    df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
+
+    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+
+
+    u_similar_path = '/home/ec2-user/chengliang/muslim_reco_recall/data/similar_candidate_for_ucf'
+    i_similar_path = '/home/ec2-user/chengliang/muslim_reco_recall/data/similar_candidate_for_icf'
+
+    ucf_save_path = ucf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
+                        item_id_col=item_col, output_col='post_list', limit=ucf_cfg.limit, ann_search_path=u_similar_path,
+                        recall_partition=ucf_route)
+
+    icf_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
+                        item_id_col=item_col, output_col='post_list', limit=icf_cfg.limit, ann_search_path=i_similar_path,
+                        recall_partition=icf_route, recent_n=icf_recent_n)
+
+    df_recall_result_paths = [ucf_save_path, icf_save_path]
+
+    df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
+
+    # df_merge.toPandas().to_excel('/tmp/11.xlsx')
+    save_path = 'file://' + osp.join(PathConfig.DATA_DIR, 'recall_result')
+    df_merge.write.mode('overwrite').parquet(save_path)
+    print(f"merge done, save: {save_path}")
+
+
+
 if __name__ == '__main__':
 
     # 召回pipeline
-    run()
+    # run()
+
+    restore()
 
     # 计算ucf召回列表
 
