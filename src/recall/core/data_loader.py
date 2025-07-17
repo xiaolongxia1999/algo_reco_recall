@@ -11,7 +11,7 @@ import pandas as pd
 from pyspark.sql import functions as F
 
 from conf.system import PathConfig
-
+from spark_util import _init_spark
 
 def _read_data_test(cols=[], spark=None, scale=False):
     # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah曝光表.xlsx'
@@ -66,3 +66,33 @@ def _read_data_gen(user_num, item_num, rating_num, spark=None):
     for i in ['user_id', 'post_id']:
         ratings_df = ratings_df.withColumn(i, F.col(i).cast('string'))
     return ratings_df
+
+
+def _read_data_hive():
+    from pyspark.sql import SparkSession
+
+    spark = _init_spark()
+
+    query = """ select * from dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr limit 10 """
+    df = spark.read \
+            .format('jdbc') \
+            .option("url", "jdbc:hive2://172.28.22.53:10000/;auth=NOSASL") \
+            .option("driver", "org.apache.hive.jdbc.HiveDriver") \
+            .option("query", query) \
+            .option("user", "ai_muslim_v202507") \
+            .option("password", "ai_muslim_1234") \
+            .load()
+    # .option("dbtable", db_table) \
+    df.show()
+
+
+
+    """
+    beeline -u 'jdbc:hive2://172.28.22.53:10000/;auth=NOSASL' -n ai_muslim_v202507 -p ai_muslim_1234
+    """
+
+if __name__ == '__main__':
+
+    # _read_data_hive()
+
+    spark = _init_spark()

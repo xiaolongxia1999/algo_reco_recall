@@ -27,10 +27,9 @@ class PathConfig(object):
 
     SPARK_UDF_JAR = [
         osp.join(LIB_DIR, 'jar', 'mysql-connector-java-5.1.49.jar'),
-        osp.join(LIB_DIR, 'jar', 'fastjson2-2.0.51.jar'),
-        osp.join(LIB_DIR, 'jar', 'loadbalancer-common-1.4.1.RC.4.jar'),
-        osp.join(LIB_DIR, 'jar', 'zml-feature-udf-1.7.6.jar'),
-        osp.join(LIB_DIR, 'jar', 'zml-feature-udf-spark-1.7.6.jar')
+        osp.join(LIB_DIR, 'jar', 'hive-jdbc-2.1.1-cdh6.3.2.jar'),
+        # osp.join(LIB_DIR, 'jar', 'zml-feature-udf-1.7.6.jar'),
+        # osp.join(LIB_DIR, 'jar', 'zml-feature-udf-spark-1.7.6.jar')
     ]
 
 
@@ -40,4 +39,3 @@ class SparkConfig(object):
     DEBUG = False
     REGISTERED_JAVAUDF = set()
     PROCESSED_FEATURE = defaultdict(set)
-

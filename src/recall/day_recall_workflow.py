@@ -10,8 +10,8 @@ import numpy as np
 from pyspark.sql import functions as F
 
 from spark_util import _init_spark
-from recall.als import get_user_item_embedding, build_rating
-from recall.ann_search import distribute_ann_search_faiss
+from recall.core.als import get_user_item_embedding, build_rating
+from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
 from conf.system import PathConfig
@@ -227,13 +227,20 @@ def restore():
     print(f"merge done, save: {save_path}")
 
 
+def test_hive_conn():
+    from recall.core.data_loader import _read_data_hive
+
+    df = _read_data_hive()
+
 
 if __name__ == '__main__':
 
     # 召回pipeline
     # run()
 
-    restore()
+    # restore()
+
+    test_hive_conn()
 
     # 计算ucf召回列表
 

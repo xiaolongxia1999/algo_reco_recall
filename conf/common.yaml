@@ -1,10 +1,9 @@
 # ods_muslim生产环境
 jdbc:
   properties:
-    host: "156.242.65.52"
-    port: 9030
+    host: "172.28.22.53"
+    port: 10000
     user: "dwuser"
     password: "dwusertv2024"
     driver: "com.mysql.jdbc.Driver"
     db: "ods_muslim"
-

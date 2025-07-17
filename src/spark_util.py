@@ -5,12 +5,16 @@
 @Description: 
 """
 
-
+import os
 from pyspark.sql import SparkSession
+from conf.system import PathConfig
+
 
 def _init_spark():
+
     spark = (SparkSession.builder
              .master('local[*]')
+             .config('spark.jars', ','.join(PathConfig.SPARK_UDF_JAR))
              .config("spark.executor.memory", "24g")
              .config("spark.driver.memory", "2g")
              .config("spark.executor.cores", "8")

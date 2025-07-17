@@ -158,11 +158,11 @@ def test():
     weights = {'is_click': 1.0} # 评分矩阵的权重(各label加权), k:列名; value: 权重
     test_ratio = 0.05           # 不适合太大，这部分拿不到向量
 
-    from recall.core.data_loader import _read_data_random
+    from recall.core.data_loader import _read_data_gen
     from spark_util import _init_spark
     spark = _init_spark()
 
-    input_df = _read_data_random(100, 30, 1e3, spark)
+    input_df = _read_data_gen(100, 30, 1e3, spark)
 
     get_user_item_embedding(input_df, user_col, item_col, weights, rank=10, max_iter=1, reg_param=0.01,
                              test_ratio=0.05, rating_col=rating_col, cold_start_strategy="drop")
