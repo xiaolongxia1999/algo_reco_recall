@@ -11,7 +11,7 @@ from conf.system import PathConfig
 
 
 def _init_spark():
-
+    from pyspark.sql import SparkSession
     spark = (SparkSession.builder
              .master('local[*]')
              .config('spark.jars', ','.join(PathConfig.SPARK_UDF_JAR))
@@ -25,5 +25,22 @@ def _init_spark():
              .config("spark.memory.storageFraction", "0.3")
              .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
              .config("spark.kryoserializer.buffer.max", "512m")
+             .config("hive.server2.protocol.version", "V5")
              .enableHiveSupport().getOrCreate())
     return spark
+
+
+if __name__ == '__main__':
+
+    spark = _init_spark()
+    query = """ select * from dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr limit 10 """
+    df = spark.read \
+            .format('jdbc') \
+            .option("url", "jdbc:hive2://172.28.22.53:10000/default") \
+            .option("driver", "org.apache.hive.jdbc.HiveDriver") \
+            .option("query", query) \
+            .option("user", "ai_muslim_v202507") \
+            .option("password", "ai_muslim_1234") \
+            .load()
+    # .option("dbtable", db_table) \
+    df.show()

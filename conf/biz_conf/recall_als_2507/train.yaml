@@ -18,24 +18,36 @@ als:
   rank: 10   # 隐向量维度
   max_iter: 1
   reg_param: 0.01
-  test_ratio: 0.01           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
+  test_ratio: 0.1           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
   rating_col: "rating"
   cold_start_strategy: "drop"
+
+# node2vec训练参数
+node2vec:
+  vector_size: 16
+  window: 10
+  min_count: 1
+  workers: 4
+  epochs: 2
 
 route:
   ucf:
     name: 'ucf'
     ann_search:
       top_n: 10
-    limit: 100
-
+    limit: 100  # 最近n条点击过的item
   icf:
     name: 'icf'
     ann_search:
       top_n: 5
     limit: 100
     recent_n: 20  # 最近n条点击过的item
-
+  node2vec:
+    name: 'node2vec'
+    ann_search:
+      top_n: 10
+    limit: 100
+    recent_n: 20  # 最近n条点击过的item
 
 save:
   table:

@@ -14,8 +14,10 @@ from recall.core.als import get_user_item_embedding, build_rating
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
+from recall.core.word2vec import n2v
 from conf.system import PathConfig
 from recall.core import data_loader
+
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
@@ -102,6 +104,8 @@ def run():
     test_ratio = float(als_cfg.test_ratio)
     cold_start_strategy = als_cfg.cold_start_strategy
 
+    n2v_params = cfg.node2vec
+
     ucf_cfg = cfg.route.ucf
     ucf_topn = ucf_cfg.ann_search.top_n
     ucf_route = ucf_cfg.name
@@ -111,15 +115,18 @@ def run():
     icf_route = icf_cfg.name
     icf_recent_n = icf_cfg.recent_n
 
+    n2v_cfg = cfg.route.node2vec
+    n2v_topn = n2v_cfg.ann_search.top_n
+    n2v_route = n2v_cfg.name
+    n2v_recent_n = n2v_cfg.recent_n
+
     # 预定义列,中间数据流转用
-    # similar_id_col = 'similar_ids'
-    # similar_score_col = 'similar_scores'
     rating_col ='rating'
 
     # todo: 换成jdbc读取
     spark = _init_spark()
     input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
-                                           scale=True)
+                                           scale=False)
 
     df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
 
@@ -128,10 +135,12 @@ def run():
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
                             test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
 
-    df_simliar_user = _read_parquet_data(u_emb_path, spark)
-    df_simliar_item = _read_parquet_data(i_emb_path, spark)
-    u_similar_path = distribute_ann_search_faiss(df_simliar_user, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features')
-    i_similar_path = distribute_ann_search_faiss(df_simliar_item, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features')
+    i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'])
+
+    u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark)
+    i_similar_path = distribute_ann_search_faiss(i_emb_path, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features', spark=spark)
+    i_similar_n2v_path = distribute_ann_search_faiss(i_emb_n2v_path, top_n=n2v_topn, id_col=item_col, recall_partition=n2v_route, feature_col='features', spark=spark)
+
 
     ucf_save_path = ucf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=ucf_cfg.limit, ann_search_path=u_similar_path,
@@ -141,12 +150,18 @@ def run():
                         item_id_col=item_col, output_col='post_list', limit=icf_cfg.limit, ann_search_path=i_similar_path,
                         recall_partition=icf_route, recent_n=icf_recent_n)
 
-    df_recall_result_paths = [ucf_save_path, icf_save_path]
+    # n2v召回: n2v的item embedding + icf召回方式
+    n2v_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
+                        item_id_col=item_col, output_col='post_list', limit=n2v_cfg.limit, ann_search_path=i_similar_n2v_path,
+                        recall_partition=n2v_route, recent_n=n2v_recent_n)
+
+
+    df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
 
     df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
     # df_merge.toPandas().to_excel('/tmp/11.xlsx')
-    save_path = 'file://' + osp.join(PathConfig.DATA_DIR, 'recall_result')
+    save_path = 'file://' + osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     df_merge.write.mode('overwrite').parquet(save_path)
 
     def remove_persist():
@@ -228,19 +243,117 @@ def restore():
 
 
 def test_hive_conn():
+    # todo: spark通过hive-jdbc连不上，就用spark+pyhive(自己实现本地jdbc读取)
+    import cloudpickle.cloudpickle
     from recall.core.data_loader import _read_data_hive
 
+    import os
+    print(os.environ['JAVA_HOME'])
     df = _read_data_hive()
 
+    from pyspark.sql import SparkSession
+
+    spark = SparkSession.builder \
+        .appName("PySpark HiveServer2 Connection") \
+        .config("spark.driver.extraClassPath", "/Users/yalla/PycharmProjects/muslim_reco_recall/lib/jar/hive-jdbc-2.1.1-cdh6.3.2.jar") \
+        .getOrCreate()
+
+    # JDBC 连接参数
+    jdbc_url = "jdbc:hive2://172.28.22.53:10000/default"
+    connection_properties = {
+        "user": "ai_muslim_v202507",
+        "password": "ai_muslim_1234",
+        "driver": "org.apache.hive.jdbc.HiveDriver"
+    }
+
+    # 读取表
+    df = spark.read.jdbc(
+        url=jdbc_url,
+        table="dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr",
+        properties=connection_properties
+    )
+
+    df.show()
+
+
+    # query = """ select * from dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr limit 10 """
+    # df = spark.read \
+    #         .format('jdbc') \
+    #         .option("url", "jdbc:hive2://172.28.22.53:10000/") \
+    #         .option("driver", "org.apache.hive.jdbc.HiveDriver") \
+    #         .option("query", query) \
+    #         .option("user", "ai_muslim_v202507") \
+    #         .option("password", "ai_muslim_1234") \
+    #         .load()
+
+def test_hive_no_spark():
+    from pyhive import hive
+    import pandas as pd
+
+    # JDBC 连接参数
+    jdbc_url = "jdbc:hive2://172.28.22.53:10000/default"
+    connection_properties = {
+        "user": "ai_muslim_v202507",
+        "password": "ai_muslim_1234",
+        "driver": "org.apache.hive.jdbc.HiveDriver"
+    }
+
+    # 1. 通过 JDBC 读取数据
+    conn = hive.connect(host="172.28.22.53", port=10000, username="ai_muslim_v202507")
+    # sql = """
+    # select *  from ods_muslim.ods_muslim_ummah__ummah_post_full limit 10    """
+
+    sql = """
+    select count(1)  from ods_muslim.ods_muslim_ummah__ummah_post_full --dwd_muslim.ai_muslim_user_post_behavior_for_algo_incr
+    where dt='2025-07-16'
+    """
+
+    df = pd.read_sql(sql, conn)
+
+
+    # 2. sqlalchemy
+    from sqlalchemy import create_engine
+    engine = create_engine('hive://ai_muslim_v202507@172.28.22.53:10000/default')
+
+    # 读取数据
+    sql = """
+    SET hive.execution.engine=tez;
+    select count(1) c  from ods_muslim.ods_muslim_ummah__ummah_post_full limit 10 --dwd_muslim.ai_muslim_user_post_behavior_for_algo_incr
+    --where dt='2025-07-16' limit 10
+    """
+    df = pd.read_sql(sql, engine)
+    print(df.shape)
+
+    data = []
+    insert(table, data, conn)
+
+    # 2. 写入 Parquet
+    df.to_parquet("/tmp/local_output.parquet")
+    conn.close()
+
+def insert(table, data, conn):
+    # data = [
+    #     (3, 'Charlie', 1.618),
+    #     (4, 'David', 0.577)
+    # ]
+
+    cursor = conn.cursor()
+    col_num = len(data[0])
+    tmpl = '('+ ','.join(['?'] * col_num) +')'
+    sql = f"INSERT INTO {table} VALUES {tmpl}"
+    cursor.executemany(sql, data)
+    conn.commit()
 
 if __name__ == '__main__':
 
     # 召回pipeline
-    # run()
+    run()
 
     # restore()
 
-    test_hive_conn()
+    # test_hive_conn()
+
+    # test_hive_no_spark()
 
     # 计算ucf召回列表
 

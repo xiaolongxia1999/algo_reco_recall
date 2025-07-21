@@ -119,7 +119,7 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     for c in ['create_time', 'update_time']:
         df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
 
-    save_path = os.path.join(PathConfig.DATA_DIR, 'icf_result')
+    save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', recall_partition)
     df_res.write.mode('overwrite').parquet(save_path)
     print(f"icf result saved: [{save_path}]")
     return save_path

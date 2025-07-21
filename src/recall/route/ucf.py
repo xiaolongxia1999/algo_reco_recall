@@ -31,15 +31,7 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
 
 
     spark = df_behavior.sparkSession
-
-    # [user_id, item_list, ratings, exposure_timestamp]
-    # df_behavior = ...
-
-    # [user_id, similar_user_id, similarity_score]
     df_similar = spark.read.parquet(ann_search_path)
-
-    # df_joined = df_behavior.join(df_similar, on=id_col, how='left').drop(df_similar[id_col])
-
     df_joined = df_similar.join(df_behavior, on=df_similar[similar_id_col]==df_behavior[id_col], how='left').drop(df_behavior[id_col])
 
     def calc_score(pdf):
@@ -78,7 +70,7 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     for c in ['create_time', 'update_time']:
         df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
 
-    save_path = os.path.join(PathConfig.DATA_DIR, 'ucf_result')
+    save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', recall_partition)
     df_res.write.mode('overwrite').parquet(save_path)
     print(f"ucf result saved: [{save_path}]")
     return save_path

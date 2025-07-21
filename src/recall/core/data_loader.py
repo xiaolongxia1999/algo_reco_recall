@@ -15,8 +15,8 @@ from spark_util import _init_spark
 
 def _read_data_test(cols=[], spark=None, scale=False):
     # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah曝光表.xlsx'
-    # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah推荐日志表.xlsx'
-    path = '/home/ec2-user/chengliang/muslim_reco_recall/data/ummah推荐日志表.xlsx'
+    path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah推荐日志表.xlsx'
+    # path = '/home/ec2-user/chengliang/muslim_reco_recall/data/ummah推荐日志表.xlsx'
     pdf = pd.read_excel(path).iloc[:500]
     headers = pdf.columns.tolist()
     sc = spark.sparkContext
@@ -76,7 +76,7 @@ def _read_data_hive():
     query = """ select * from dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr limit 10 """
     df = spark.read \
             .format('jdbc') \
-            .option("url", "jdbc:hive2://172.28.22.53:10000/;auth=NOSASL") \
+            .option("url", "jdbc:hive2://172.28.22.53:10000/default") \
             .option("driver", "org.apache.hive.jdbc.HiveDriver") \
             .option("query", query) \
             .option("user", "ai_muslim_v202507") \

@@ -7,3 +7,9 @@ jdbc:
     password: "dwusertv2024"
     driver: "com.mysql.jdbc.Driver"
     db: "ods_muslim"
+
+hive:
+  host: 172.28.22.53
+  port: 10000
+  user_name: ai_muslim_v202507
+

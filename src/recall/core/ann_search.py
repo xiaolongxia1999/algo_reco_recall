@@ -4,7 +4,7 @@
 @Time:      2025/7/16 11:13
 @Description: ann search.
 """
-
+import os.path
 import os.path as osp
 import sys
 import math
@@ -20,9 +20,9 @@ from utils.time_util import timing
 from conf.system import PathConfig
 
 @timing
-def distribute_ann_search_faiss(df, top_n, id_col, recall_partition,feature_col='features',
+def distribute_ann_search_faiss(df, top_n, id_col, recall_partition, feature_col='features',
                                 similar_id_col='similar_ids', similar_score_col='similar_scores',
-                                l2_normalize=True, partitions=20):
+                                l2_normalize=True, partitions=20, spark=None):
     """
     向量获取最近邻，user向量获取相似用户, item向量获取相似物品
     :return:
@@ -39,6 +39,11 @@ def distribute_ann_search_faiss(df, top_n, id_col, recall_partition,feature_col=
 
     # row_num, vec_dim = 3000000, 10   # 目前支持(300万,10), 20min
     # df = build_data(spark, row_num, vec_dim, cols=[id_col, feature_col])
+
+    if isinstance(df, str):
+        if not os.path.exists(df):
+            raise Exception(f'not exists input data path: {df}')
+        df = spark.read.parquet(df)
 
     @F.udf(returnType='array<float>')
     def l2(arr):
@@ -112,7 +117,7 @@ def distribute_ann_search_faiss(df, top_n, id_col, recall_partition,feature_col=
     find_similar_udf = pandas_udf(schema, PandasUDFType.GROUPED_MAP)(find_similar)
 
     result_df = df.groupby("partition").apply(find_similar_udf)
-    save_path = osp.join(PathConfig.DATA_DIR, f'similar_candidate_for_{recall_partition}')
+    save_path = osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate', f'{recall_partition}')
     result_df.write.mode('overwrite').parquet(save_path)
     print(f"find nearest {top_n} candidates for {recall_partition} done! saved: [{save_path}] ")
     return save_path

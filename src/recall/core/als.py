@@ -112,8 +112,8 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
     # rec_users = recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col, item_col_cvt, rating_col)
 
     # 获取向量
-    u_savepath = os.path.join(PathConfig.DATA_DIR, 'user_vec')
-    i_savepath = os.path.join(PathConfig.DATA_DIR, 'item_vec')
+    u_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'user_vec')
+    i_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'item_vec')
     model_path = os.path.join(PathConfig.MODEL_DIR, 'als')
 
     def get_vectors(model):
