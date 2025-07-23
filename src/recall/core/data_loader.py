@@ -68,28 +68,38 @@ def _read_data_gen(user_num, item_num, rating_num, spark=None):
     return ratings_df
 
 
-def _read_data_hive():
-    from pyspark.sql import SparkSession
+# def _read_data_hive():
+#     # todo:pyspark和hive版本不兼容问题
+#     spark = _init_spark()
+#
+#     query = """ select * from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where dt='2025-07-16' limit 1 """
+#
+#     path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
+#     from utils import common_util
+#     cfg = common_util.read_yml_as_dict(path)['hive']
+#     jdbc_url, user, password =cfg['jdbc_url'], cfg['username'], cfg['password']
+#     df = spark.read \
+#             .format('jdbc') \
+#             .option("url", jdbc_url) \
+#             .option("driver", "org.apache.hive.jdbc.HiveDriver") \
+#             .option("query", query) \
+#             .option("user", user) \
+#             .option("password", password) \
+#             .load()
+#     # .option("dbtable", db_table) \
+#     df.show()
 
-    spark = _init_spark()
 
-    query = """ select * from dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr limit 10 """
-    df = spark.read \
-            .format('jdbc') \
-            .option("url", "jdbc:hive2://172.28.22.53:10000/default") \
-            .option("driver", "org.apache.hive.jdbc.HiveDriver") \
-            .option("query", query) \
-            .option("user", "ai_muslim_v202507") \
-            .option("password", "ai_muslim_1234") \
-            .load()
-    # .option("dbtable", db_table) \
-    df.show()
+def _read_data_hive(spark=None):
+    from utils import hive_util
+    start, end = '2025-07-20', '2025-07-20'
 
-
-
-    """
-    beeline -u 'jdbc:hive2://172.28.22.53:10000/;auth=NOSASL' -n ai_muslim_v202507 -p ai_muslim_1234
-    """
+    sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+    output_schema = "trace_id string, user_id bigint, post_id string, exposure_timestamp bigint, is_click int, click_timestamp bigint, is_praise int, is_comment int"
+    partition_col = 'trace_id'
+    partition_num = 64
+    res_df = hive_util.read_hive_distribute(sql, output_schema=output_schema, partition_col=partition_col, partition_num=partition_num, spark=spark)
+    return res_df
 
 if __name__ == '__main__':
 

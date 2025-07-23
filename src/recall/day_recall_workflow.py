@@ -4,6 +4,9 @@
 @Time:      2025/7/14 19:53
 @Description: 
 """
+
+import json
+import os.path
 import os.path as osp
 
 import numpy as np
@@ -17,7 +20,7 @@ from recall.route.icf import icf
 from recall.core.word2vec import n2v
 from conf.system import PathConfig
 from recall.core import data_loader
-
+from recall.core import metric
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
@@ -125,10 +128,17 @@ def run():
 
     # todo: 换成jdbc读取
     spark = _init_spark()
-    input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
-                                           scale=False)
+    # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
+    #                                        scale=False)
 
-    df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
+    input_df = data_loader._read_data_hive(spark)
+    input_df = input_df.cache()
+
+    if filter_expr:
+        input_df = input_df.where(filter_expr)
+    print(f"input data count: {input_df.count()}")
+
+    df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
 
     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
@@ -157,11 +167,9 @@ def run():
 
 
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
-
     df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
-    # df_merge.toPandas().to_excel('/tmp/11.xlsx')
-    save_path = 'file://' + osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     df_merge.write.mode('overwrite').parquet(save_path)
 
     def remove_persist():
@@ -236,15 +244,67 @@ def restore():
 
     df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
-    # df_merge.toPandas().to_excel('/tmp/11.xlsx')
-    save_path = 'file://' + osp.join(PathConfig.DATA_DIR, 'recall_result')
+    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     df_merge.write.mode('overwrite').parquet(save_path)
     print(f"merge done, save: {save_path}")
 
 
+def evaluate():
+
+    iteration = 'recall_als_2507'
+    rating_col = 'rating'
+    truth_col = 'item_list'
+    prediction_col = 'post_list'
+
+    cfg = _read_config(iteration)
+
+    data_cfg = cfg.data
+    user_col = data_cfg.input_cols.user_col
+    item_col = data_cfg.input_cols.item_col
+    ts_col = data_cfg.input_cols.click_ts_col
+
+    als_cfg = cfg.als
+    weights = als_cfg.weights
+    filter_expr = data_cfg.interest_expr
+
+    spark = _init_spark()
+    input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
+                                           scale=False)
+
+    df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
+
+    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+    df_behavior = df_behavior.withColumn(user_col, F.col(user_col).cast('string'))
+
+    ucf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf')
+    icf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf')
+    n2v_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec')
+
+    paths = [ucf_save_path, icf_save_path, n2v_save_path]
+
+    @F.udf(returnType='array<string>')
+    def prediction(s):
+        dic = json.loads(s)
+        return list(dic.keys())
+        #
+        # try:
+        #     dic = json.loads(s)
+        #     return list(dic.keys())
+        # except:
+        #     return []
+
+    for path in paths:
+        route = os.path.basename(path)
+        df = spark.read.parquet(path).select(user_col, prediction_col)
+        df = df.withColumn(prediction_col, prediction(prediction_col))
+        joined = df_behavior.join(df, on=user_col, how='inner').select(df_behavior[user_col], truth_col, prediction_col)
+
+        _summary = metric.summary(joined, truth_col=truth_col, prediction_col=prediction_col)
+        print(f"route [{route}] summary:\n{_summary}")
+
+
 def test_hive_conn():
     # todo: spark通过hive-jdbc连不上，就用spark+pyhive(自己实现本地jdbc读取)
-    import cloudpickle.cloudpickle
     from recall.core.data_loader import _read_data_hive
 
     import os
@@ -276,73 +336,29 @@ def test_hive_conn():
     df.show()
 
 
-    # query = """ select * from dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr limit 10 """
-    # df = spark.read \
-    #         .format('jdbc') \
-    #         .option("url", "jdbc:hive2://172.28.22.53:10000/") \
-    #         .option("driver", "org.apache.hive.jdbc.HiveDriver") \
-    #         .option("query", query) \
-    #         .option("user", "ai_muslim_v202507") \
-    #         .option("password", "ai_muslim_1234") \
-    #         .load()
-
-def test_hive_no_spark():
+def read_hive(path):
     from pyhive import hive
     import pandas as pd
+    from utils import common_util
 
-    # JDBC 连接参数
-    jdbc_url = "jdbc:hive2://172.28.22.53:10000/default"
-    connection_properties = {
-        "user": "ai_muslim_v202507",
-        "password": "ai_muslim_1234",
-        "driver": "org.apache.hive.jdbc.HiveDriver"
-    }
+    path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
+    hive_props = common_util.read_yml_as_dict(path)['hive']
 
-    # 1. 通过 JDBC 读取数据
-    conn = hive.connect(host="172.28.22.53", port=10000, username="ai_muslim_v202507")
-    # sql = """
-    # select *  from ods_muslim.ods_muslim_ummah__ummah_post_full limit 10    """
+    jdbc_url = hive_props.pop('jdbc_url')
+    host, port = jdbc_url.split('//', maxsplit=1)[1].rsplit('/', maxsplit=1)[0].split(':')
+    hive_props.update({'host': host, 'port': port})
+    conn = hive.connect(**hive_props, auth='LDAP')
 
     sql = """
-    select count(1)  from ods_muslim.ods_muslim_ummah__ummah_post_full --dwd_muslim.ai_muslim_user_post_behavior_for_algo_incr
-    where dt='2025-07-16'
+    select * from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr 
+    where dt='2025-07-16'                  
+    limit 1
     """
 
     df = pd.read_sql(sql, conn)
 
-
-    # 2. sqlalchemy
-    from sqlalchemy import create_engine
-    engine = create_engine('hive://ai_muslim_v202507@172.28.22.53:10000/default')
-
-    # 读取数据
-    sql = """
-    SET hive.execution.engine=tez;
-    select count(1) c  from ods_muslim.ods_muslim_ummah__ummah_post_full limit 10 --dwd_muslim.ai_muslim_user_post_behavior_for_algo_incr
-    --where dt='2025-07-16' limit 10
-    """
-    df = pd.read_sql(sql, engine)
-    print(df.shape)
-
-    data = []
-    insert(table, data, conn)
-
-    # 2. 写入 Parquet
-    df.to_parquet("/tmp/local_output.parquet")
     conn.close()
 
-def insert(table, data, conn):
-    # data = [
-    #     (3, 'Charlie', 1.618),
-    #     (4, 'David', 0.577)
-    # ]
-
-    cursor = conn.cursor()
-    col_num = len(data[0])
-    tmpl = '('+ ','.join(['?'] * col_num) +')'
-    sql = f"INSERT INTO {table} VALUES {tmpl}"
-    cursor.executemany(sql, data)
-    conn.commit()
 
 if __name__ == '__main__':
 
@@ -351,9 +367,10 @@ if __name__ == '__main__':
 
     # restore()
 
-    # test_hive_conn()
+    # # 评估
+    # evaluate()
 
-    # test_hive_no_spark()
+    # test_hive_conn()
 
     # 计算ucf召回列表
 

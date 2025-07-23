@@ -9,7 +9,13 @@ jdbc:
     db: "ods_muslim"
 
 hive:
-  host: 172.28.22.53
-  port: 10000
-  user_name: ai_muslim_v202507
+  #生产环境
+  jdbc_url: jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000
+  username: backend_prod_ai
+  password: Vrckhs_I2eW8__qa
+
+
+
+
+
 

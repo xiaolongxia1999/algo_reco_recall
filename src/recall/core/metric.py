@@ -34,7 +34,7 @@ def MAP(true_items, pred_items):
 
 
 def summary(df, truth_col, prediction_col, ndcg_k=None):
-
+    # todo: xx@K指标补充
     # 计算指标: hit, recall, precision
     df = df.withColumn("hits", F.expr(f"size(array_intersect({truth_col}, {prediction_col}))")) \
            .withColumn("recall", F.col("hits") / F.size(truth_col)) \
@@ -60,7 +60,7 @@ def summary(df, truth_col, prediction_col, ndcg_k=None):
     )
 
     _summary = metrics.toPandas().transpose()
-    print(f"metrics summary:\n{_summary}")
+    return _summary
 
 
 def main():

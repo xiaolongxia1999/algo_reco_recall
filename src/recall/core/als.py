@@ -21,13 +21,18 @@ from pyspark.ml.feature import IndexToString
 from conf.system import PathConfig
 
 
-def build_rating(df, weights={}, output_col='rating', filter_expr=None):
-    if filter_expr:
-        df = df.where(filter_expr)
-    if weights:
-        weight_cols = [F.col(col) * score for col, score in weights.items()]
-        expr = functools.reduce(lambda x, y: x + y, weight_cols)
-        df = df.withColumn(output_col, expr)
+def build_rating(df, weights={}, output_col='rating', groupby=[]):
+    if not weights:
+        raise Exception("has no weights specified")
+    weight_cols = [F.col(col) * score for col, score in weights.items()]
+    expr = functools.reduce(lambda x, y: x + y, weight_cols)
+    df = df.withColumn(output_col, expr)
+    if not groupby:
+        raise Exception('have to specify group by cols!')
+    # 去重,取最大分
+    window = Window.partitionBy(groupby).orderBy(F.col(output_col).desc())
+    df = df.withColumn('rn', F.row_number().over(window))
+    df = df.where('rn = 1').drop('rn')
     return df
 
 
@@ -105,7 +110,11 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
         test_rmse = evaluator.evaluate(test_preds)
         print(f"rmse: train {train_rmse}, test {test_rmse}")
 
-    evaluate(model, dtrain, dtest)
+    test_cnt = dtest.count()
+    try:
+        evaluate(model, dtrain, dtest)
+    except:
+        print(f'evaluate error! empty dataset, test_ratio: {test_ratio}, size: {test_cnt}')
 
     # todo: ALS物品推荐也可以作为一路，但id数量千万级还原id跑不动，ALS矩阵分解可以
     # rec_num = 10  # 推荐数量
