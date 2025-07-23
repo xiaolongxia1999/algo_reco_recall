@@ -90,13 +90,13 @@ def run():
 
     spark = _init_spark()
 
+    # 读取配置
     cfg = _read_config(iteration)
 
     data_cfg = cfg.data
     user_col = data_cfg.input_cols.user_col
     item_col = data_cfg.input_cols.item_col
     ts_col = data_cfg.input_cols.click_ts_col
-
     filter_expr = data_cfg.interest_expr
 
     als_cfg = cfg.als
@@ -171,6 +171,29 @@ def run():
 
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     df_merge.write.mode('overwrite').parquet(save_path)
+
+    def evaluate():
+        from recall.core import metric
+        df_hist_seq = df_behavior.select(user_col, 'item_list')
+        @F.udf(returnType='array<string>')
+        def get_array(c):
+            if not c:
+                return []
+            try:
+                dic = json.loads(c)
+                return [k for k,v in sorted(dic.items(), key=lambda x: x[1], reverse=True)]
+            except:
+                return []
+
+        for path in df_recall_result_paths:
+            recall_name = os.path.basename(path)
+            df = spark.read.parquet(path).withColumn('recall_list', get_array('post_list'))
+            joined = df_hist_seq.join(df, on=user_col, how='left')
+            pdf_summary = metric.summary(joined, truth_col='item_list', prediction_col='recall_list', ndcg_k=None, top_ks=[10, 50, 100])
+            print(f"recall partition: {recall_name}, metrics: ")
+            print(pdf_summary)
+
+    evaluate()
 
     def remove_persist():
         # todo: 去除磁盘中的中间数据

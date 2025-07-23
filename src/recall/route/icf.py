@@ -68,7 +68,6 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         return dict(zip(arr1, arr2))
 
     df_behavior_zip = df_behavior_latest.withColumn('dic', _zip(behave_col, rating_col))
-    # df_behavior_zip = df_behavior_latest.withColumn('dic', F.arrays_zip(behave_col, rating_col))
     df_behavior_explode = df_behavior_zip.select(
         id_col, F.explode('dic').alias(item_id_col, rating_col)
     )
@@ -87,10 +86,6 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
             if similar_items is None or similar_scores is None:
                 similar_items = []
                 similar_scores = []
-
-            # if len(similar_items)==0 or len(similar_scores)==0:
-            #     raise Exception(f'err: {id_val}, sids: {similar_items}, si_scores: {similar_scores}')
-
             dic = dict(zip(similar_items, similar_scores))
             for k, v in dic.items():
                 dic_score[k][0] += rating * v
@@ -104,11 +99,6 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         json_str = json.dumps(dict(trunc_map))
         pdf_res = pd.DataFrame([{id_col: id_val, output_col: json_str}])
         return pdf_res
-
-    # def _test():
-    #     pdf = df_joined.where(' user_id=72349980 ').toPandas()
-    #     pdf1 = calc_score(pdf)
-    # _test()
 
     schema = f"{id_col} string,{output_col} string"
     df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)

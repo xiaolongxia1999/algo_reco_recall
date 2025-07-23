@@ -17,5 +17,5 @@ faiss-cpu==1.8.0.post1
 pyhive==0.7.0
 thrift==0.22.0
 thrift_sasl==0.4.3
-sqlalchemy==4.13.2
+sqlalchemy==2.0.41
 

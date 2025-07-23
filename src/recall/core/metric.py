@@ -9,7 +9,7 @@ import numpy as np
 from pyspark.sql.functions import udf
 from pyspark.sql.types import DoubleType
 from pyspark.sql import SparkSession
-# from pyspark.sql.functions import col, expr, size, array_intersect, avg
+from pyspark.sql.functions import col, expr, size, array_intersect, avg
 from pyspark.sql import functions as F
 
 
@@ -33,8 +33,14 @@ def MAP(true_items, pred_items):
     return float(precision_sum / len(true_items)) if len(true_items) > 0 else 0.0
 
 
-def summary(df, truth_col, prediction_col, ndcg_k=None):
-    # todo: xx@K指标补充
+def summary(df, truth_col, prediction_col, ndcg_k=None, top_ks=[10, 50, 100]):
+    # 填充空列表
+    @F.udf(returnType='array<string>')
+    def fill(c):
+        return c if c is not None else []
+    for c in [truth_col, prediction_col]:
+        df = df.withColumn(c, fill(F.col(c)))
+
     # 计算指标: hit, recall, precision
     df = df.withColumn("hits", F.expr(f"size(array_intersect({truth_col}, {prediction_col}))")) \
            .withColumn("recall", F.col("hits") / F.size(truth_col)) \
@@ -51,15 +57,41 @@ def summary(df, truth_col, prediction_col, ndcg_k=None):
     map_udf = udf(MAP, DoubleType())
     df = df.withColumn("map", map_udf(truth_col, prediction_col))
 
+    @F.udf(returnType='array<string>')
+    def array_trunc(c, n):
+        return c[:n]
+
+    # 计算hit@k、recall@k
+    names = []
+    for k in top_ks:
+        recall_col = f'recall_{k}_items'
+        hit_recall_k = f'hits_recall_{k}'
+        recall_k = f'recall_{k}'
+        hit_rate_k = f'hit_rate_{k}'
+        df = df.withColumn(recall_col, array_trunc(F.col(truth_col), F.lit(k)))\
+            .withColumn(hit_recall_k, F.expr(f"size(array_intersect( {recall_col}, {prediction_col}))")) \
+            .withColumn(recall_k, F.col(hit_recall_k) / F.size(recall_col)) \
+            .withColumn(hit_rate_k, (F.col(hit_recall_k) > 0).cast("int"))
+            #.drop(recall_col, hit_recall_k, recall_k)
+        names.extend((recall_k, hit_rate_k))
+
+    exprs = []
+    for i in names:
+        expr = F.avg(i).alias(i)
+        exprs.append(expr)
+
     metrics = df.agg(
         F.avg("recall").alias("recall"),
         F.avg("precision").alias("precision"),
         F.avg("hit_rate").alias("hit_rate"),
         F.avg("ndcg").alias("ndcg"),
         F.avg("map").alias("map"),
+        *exprs
     )
 
-    _summary = metrics.toPandas().transpose()
+    _summary = metrics.toPandas().transpose().rename(columns={0:'metric(%)'})
+    _summary['metric(%)'] = _summary['metric(%)'].apply(lambda x: x*100).apply(lambda x: f'{x:.2f}')
+    _summary.sort_values(by='metric(%)', ascending=True, inplace=True)
     return _summary
 
 
