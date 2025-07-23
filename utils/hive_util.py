@@ -91,7 +91,7 @@ def read_hive_distribute(sql, output_schema, partition_col, partition_num=16, sp
     print(f"total count: {total_count}")
 
     slices = []
-    for i in range(20):
+    for i in range(partition_num):
         start = i * partition_size
         end = min((i + 1) * partition_size, total_count)
         slices.append((i, start, end))

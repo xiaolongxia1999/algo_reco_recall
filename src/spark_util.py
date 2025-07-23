@@ -27,6 +27,7 @@ def _init_spark():
              .config("spark.kryoserializer.buffer.max", "512m")
              .config("hive.server2.protocol.version", "V5")
              .enableHiveSupport().getOrCreate())
+    spark.sparkContext.setLogLevel("WARN")
     return spark
 
 
