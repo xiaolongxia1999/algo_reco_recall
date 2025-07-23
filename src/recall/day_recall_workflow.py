@@ -131,7 +131,7 @@ def run():
     # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
     #                                        scale=False)
 
-    input_df = data_loader._read_data_hive(spark)
+    input_df = data_loader._read_data_hive(partition_num=64, spark=spark)
     input_df = input_df.cache()
 
     if filter_expr:
