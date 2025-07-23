@@ -134,7 +134,7 @@ def run():
     start, end = '2025-07-20', '2025-07-20'
     sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
 
-    input_df = data_loader._read_data_hive(sql, start, end, partition_num=64, spark=spark)
+    input_df = data_loader._read_data_hive(sql, partition_num=64, spark=spark)
     # input_df = data_loader._read_data_hive_single(sql, spark=spark)
     input_df = input_df.cache()
 
