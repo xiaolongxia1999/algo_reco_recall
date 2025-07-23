@@ -131,7 +131,11 @@ def run():
     # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
     #                                        scale=False)
 
-    input_df = data_loader._read_data_hive(partition_num=64, spark=spark)
+    start, end = '2025-07-20', '2025-07-20'
+    sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+
+    input_df = data_loader._read_data_hive(sql, start, end, partition_num=64, spark=spark)
+    # input_df = data_loader._read_data_hive_single(sql, spark=spark)
     input_df = input_df.cache()
 
     if filter_expr:
@@ -190,7 +194,7 @@ def run():
             df = spark.read.parquet(path).withColumn('recall_list', get_array('post_list'))
             joined = df_hist_seq.join(df, on=user_col, how='left')
             pdf_summary = metric.summary(joined, truth_col='item_list', prediction_col='recall_list', ndcg_k=None, top_ks=[10, 50, 100])
-            print(f"recall partition: {recall_name}, metrics: ")
+            print(f"recall partition metrics, [{recall_name}]: ")
             print(pdf_summary)
 
     evaluate()

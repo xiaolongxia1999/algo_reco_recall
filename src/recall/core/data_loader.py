@@ -12,6 +12,8 @@ from pyspark.sql import functions as F
 
 from conf.system import PathConfig
 from spark_util import _init_spark
+from utils import hive_util
+
 
 def _read_data_test(cols=[], spark=None, scale=False):
     # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/ummah曝光表.xlsx'
@@ -90,15 +92,14 @@ def _read_data_gen(user_num, item_num, rating_num, spark=None):
 #     df.show()
 
 
-def _read_data_hive(partition_num = 64,spark=None):
-    from utils import hive_util
-    start, end = '2025-07-20', '2025-07-20'
-
-    sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+def _read_data_hive(sql, partition_num = 64,spark=None):
     output_schema = "trace_id string, user_id bigint, post_id string, exposure_timestamp bigint, is_click int, click_timestamp bigint, is_praise int, is_comment int"
     partition_col = 'trace_id'
     res_df = hive_util.read_hive_distribute(sql, output_schema=output_schema, partition_col=partition_col, partition_num=partition_num, spark=spark)
     return res_df
+
+def _read_data_hive_single(sql, spark=None):
+    return hive_util.read_hive_single(sql, to_spark=True, spark=spark)
 
 if __name__ == '__main__':
 

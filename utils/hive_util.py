@@ -7,10 +7,20 @@
 import os.path
 import math
 from pyhive import hive
+import pandas as pd
 
 from conf.system import PathConfig
 from utils import common_util
+from utils.time_util import timing
 
+
+def get_connection():
+    path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
+    hive_props = common_util.read_yml_as_dict(path)['hive']
+
+    hive_props1 = parse(hive_props)
+    conn = hive.Connection(**hive_props1)
+    return conn, hive_props1
 
 def parse(hive_props):
     dic = {}
@@ -24,6 +34,7 @@ def parse(hive_props):
                 })
     return dic
 
+
 def get_total_count(sql, conn):
     try:
         cursor = conn.cursor()
@@ -34,23 +45,12 @@ def get_total_count(sql, conn):
         print("query failed!")
 
 
-from pyspark.sql import SparkSession
-import pandas as pd
-from pyspark.sql.functions import pandas_udf
-
-# spark = SparkSession.builder \
-#     .appName("HiveParallelQuery") \
-#     .config("spark.sql.execution.arrow.pyspark.enabled", "true") \
-#     .getOrCreate()
-
-
 def query_hive_slice(slice_info, sql, cols, orderby, hive_props):
     """
     查询特定行范围的切片
     slice_info包含：slice_id, start_row, end_row
     """
     from pyhive.exc import Error
-
     conn = None
     results = []
 
@@ -68,7 +68,8 @@ def query_hive_slice(slice_info, sql, cols, orderby, hive_props):
 
         try:
             conn = hive.Connection(**hive_props)
-            df = pd.read_sql(query, conn)
+            # df = pd.read_sql(query, conn)
+            df = read_hive_single(sql, conn=conn, to_pandas=True)
             results.append(df)
         except Error as e:
             print(f"Error querying slice {row['slice_id']}: {str(e)}")
@@ -79,13 +80,39 @@ def query_hive_slice(slice_info, sql, cols, orderby, hive_props):
     return pd.concat(results) if results else pd.DataFrame()
 
 
+@timing
+def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False):
+    if not conn:
+        conn, hive_props1 = get_connection()
+    print("hive connected!")
+    cursor = conn.cursor()
+    cursor.execute(sql)
+    headers = [desc[0] for desc in cursor.description]
+    # results = cursor.fetchall()
+    results = []
+    idx = 0
+    while True:
+        row = cursor.fetchone()
+        if row is None:  # 没有更多数据
+            break
+        results.append(row)
+        idx += 1
+        if idx % 1000 == 0:
+            print(f'fetched {idx} rows')
+    cursor.close()
+    if to_spark:
+        if spark is None:
+            raise Exception('no spark session')
+        df = spark.sparkContext.parallelize(results).toDF(schema=headers)
+        return df
+    if to_pandas:
+        return pd.DataFrame(results, columns=headers)
+    return results, headers
+
+
 def read_hive_distribute(sql, output_schema, partition_col, partition_num=16, spark=None):
 
-    path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
-    hive_props = common_util.read_yml_as_dict(path)['hive']
-
-    hive_props1 = parse(hive_props)
-    conn = hive.Connection(**hive_props1)
+    conn, hive_props1 = get_connection()
     total_count = get_total_count(sql, conn)  # 示例值：1000000
     partition_size = math.ceil(total_count / partition_num)  # 每个分片行数
     print(f"total count: {total_count}")
@@ -111,20 +138,47 @@ def read_hive_distribute(sql, output_schema, partition_col, partition_num=16, sp
     return result_df
 
 
-
 if __name__ == '__main__':
+
+    # from spark_util import _init_spark
+    # spark = _init_spark()
+    #
+    # # 必须是一个sql表达式，不支持单独的表
+    # sql = "select trace_id, is_click from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where dt='2025-07-16' and is_click=1 "
+    # output_schema = "trace_id string,is_click int"
+    # partition_col = 'trace_id'
+    # partition_num = 8
+    #
+    # result_df = read_hive_distribute(sql, output_schema, partition_col, partition_num, spark)
+    # print(f"Total rows fetched: {result_df.count()}")
+
+
+    # sql = """
+    #         SELECT trace_id,user_id,post_id,exposure_timestamp,is_click,click_timestamp,is_praise,is_comment FROM (
+    #         SELECT trace_id,user_id,post_id,exposure_timestamp,is_click,click_timestamp,is_praise,is_comment, ROW_NUMBER() OVER (ORDER BY trace_id) as rn
+    #         FROM (select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '2025-07-20' and '2025-07-20') and is_click=1 ) tmp
+    #     ) t
+    #     WHERE rn BETWEEN 384840 AND 394460
+    # """
+    # path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
+    # hive_props = common_util.read_yml_as_dict(path)['hive']
+    #
+    # hive_props1 = parse(hive_props)
+    # conn = hive.Connection(**hive_props1)
+    # cs = conn.cursor()
+    # cs.execute(sql)
+    # conn.commit()
+    # conn.close()
+
+    sql = """
+        select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '2025-07-20' and '2025-07-20') and is_click=1 limit 10
+    """
+    results, headers = read_hive_single(sql)
+    pdf = pd.DataFrame(results, columns=headers)
 
     from spark_util import _init_spark
     spark = _init_spark()
-
-    # 必须是一个sql表达式，不支持单独的表
-    sql = "select trace_id, is_click from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where dt='2025-07-16' and is_click=1 "
-    output_schema = "trace_id string,is_click int"
-    partition_col = 'trace_id'
-    partition_num = 8
-
-    result_df = read_hive_distribute(sql, output_schema, partition_col, partition_num, spark)
-    print(f"Total rows fetched: {result_df.count()}")
-
+    df = spark.createDataFrame(results, schema=headers)
+    df.show()
 
 
