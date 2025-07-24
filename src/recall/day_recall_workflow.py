@@ -86,7 +86,7 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
 def run():
     # output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
     iteration = 'recall_als_2507'
-    dt = '2025-07-01'
+    dt = '2025-07-20'
 
     spark = _init_spark()
 
@@ -136,7 +136,7 @@ def run():
     # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
     #                                        scale=False)
 
-    start, end = '2025-07-20', '2025-07-20'
+    start, end = '2025-07-18', '2025-07-20'
     sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
 
     # input_df = data_loader._read_data_hive(sql, partition_num=64, spark=spark)
@@ -429,7 +429,7 @@ def test_insert():
 if __name__ == '__main__':
 
     # 召回pipeline
-    # run()
+    run()
 
     # restore()
 
@@ -438,7 +438,7 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    test_insert()
+    # test_insert()
 
     """
     300万id, 10维向量, 耗时19min43s

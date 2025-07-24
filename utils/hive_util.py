@@ -102,7 +102,6 @@ def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False
     cursor = conn.cursor()
     cursor.execute(sql)
     headers = [desc[0] for desc in cursor.description]
-    # results = cursor.fetchall()
     results = []
     idx = 0
     while True:
@@ -111,7 +110,7 @@ def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False
             break
         results.append(row)
         idx += 1
-        if idx % 1000 == 0:
+        if idx % 10000 == 0:
             print(f'fetched {idx} rows')
     cursor.close()
     if to_spark:

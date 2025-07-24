@@ -15,8 +15,8 @@ als:
     is_click: 1.0           # 评分矩阵的权重(各label加权), k:列名; value: 权重
     is_praise: 3.0
     is_comment: 5.0
-  rank: 10   # 隐向量维度
-  max_iter: 1
+  rank: 32   # 隐向量维度
+  max_iter: 5
   reg_param: 0.01
   test_ratio: 0.1           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
   rating_col: "rating"
@@ -24,8 +24,8 @@ als:
 
 # node2vec训练参数
 node2vec:
-  vector_size: 16
-  window: 10
+  vector_size: 32
+  window: 50
   min_count: 1
   workers: 4
   epochs: 2
