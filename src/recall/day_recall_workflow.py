@@ -55,11 +55,6 @@ def merge_recall_routes(result_paths, cols, spark):
     return df_recall
 
 
-def _save(df, cols, table, mode='overwrite'):
-    df.select(cols).write.mode(mode).saveAsTable(table)
-    print(f"save to table `{table}` succeed!")
-
-
 def _read_parquet_data(path, spark):
     return spark.read.parquet(path)
 
@@ -132,7 +127,7 @@ def run():
 
     # todo: 换成jdbc读取
     spark = _init_spark()
-    conn = hive_util.get_connection()
+    conn, _ = hive_util.get_connection()
     output_cols = hive_util.get_fieldnames(conn, table)
 
     # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
@@ -419,7 +414,7 @@ if __name__ == '__main__':
     spark = _init_spark()
     dt = '2025-07-20'
     def save(input_path, to):
-        conn = hive_util.get_connection()
+        conn, _ = hive_util.get_connection()
         cols = hive_util.get_fieldnames(conn, table)
         df = spark.read.parquet(input_path).select(cols).limit(100)
         pdf = df.toPandas()
