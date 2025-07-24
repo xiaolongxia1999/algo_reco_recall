@@ -416,6 +416,7 @@ def test_insert():
         partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols).limit(100)
         pdf = df.toPandas()
+        print(f"load succeed, size: {pdf.shape[0]}")
         data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
         print(f"save table succeed! insert {pdf.shape[0]} rows")
 
