@@ -68,9 +68,9 @@ def summary(df, truth_col, prediction_col, ndcg_k=None, top_ks=[10, 50, 100]):
         hit_recall_k = f'hits_recall_{k}'
         recall_k = f'recall_{k}'
         hit_rate_k = f'hit_rate_{k}'
-        df = df.withColumn(recall_col, array_trunc(F.col(truth_col), F.lit(k)))\
-            .withColumn(hit_recall_k, F.expr(f"size(array_intersect( {recall_col}, {prediction_col}))")) \
-            .withColumn(recall_k, F.col(hit_recall_k) / F.size(recall_col)) \
+        df = df.withColumn(recall_col, array_trunc(F.col(prediction_col), F.lit(k)))\
+            .withColumn(hit_recall_k, F.expr(f"size(array_intersect( {recall_col}, {truth_col}))")) \
+            .withColumn(recall_k, F.col(hit_recall_k) / F.size(truth_col)) \
             .withColumn(hit_rate_k, (F.col(hit_recall_k) > 0).cast("int"))
             #.drop(recall_col, hit_recall_k, recall_k)
         names.extend((recall_k, hit_rate_k))

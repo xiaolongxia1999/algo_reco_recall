@@ -429,7 +429,7 @@ def test_insert():
 if __name__ == '__main__':
 
     # 召回pipeline
-    # run()
+    run()
 
     # restore()
 
@@ -438,7 +438,7 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    test_insert()
+    # test_insert()
 
     """
     300万id, 10维向量, 耗时19min43s
