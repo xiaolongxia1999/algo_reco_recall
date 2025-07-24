@@ -421,7 +421,7 @@ if __name__ == '__main__':
     def save(input_path, to):
         conn = hive_util.get_connection()
         cols = hive_util.get_fieldnames(conn, table)
-        df = spark.read.parquet(input_path).select(cols)
+        df = spark.read.parquet(input_path).select(cols).limit(100)
         pdf = df.toPandas()
         data_loader._save(pdf, table=to, dt=dt, conn=conn)
         print(f"save table succeed! insert {pdf.shape[0]} rows")
