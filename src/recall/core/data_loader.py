@@ -7,6 +7,7 @@
 import os.path
 import random
 import pandas as pd
+import pyhive.hive
 
 from pyspark.sql import functions as F
 
@@ -118,11 +119,17 @@ def _save(pdf, table, cols, partition_col, dt, conn):
     INSERT INTO {table} PARTITION ({partition_col}='{dt}')
     VALUES ({tmpl})
     """
-    print(insert_sql)
-    print(f'inser {len(data)} rows')
-    cursor.executemany(insert_sql, data)
+    print('insert template' + insert_sql)
+    idx = 0
+    for record in data:
+        cursor.execute(insert_sql, record)
+        idx += 1
+        if idx % 1000 == 0:
+            print(f"write {idx} rows")
+    print(f"done! write total {idx} rows!")
     conn.commit()
     cursor.close()
+    return idx
 
 
 if __name__ == '__main__':

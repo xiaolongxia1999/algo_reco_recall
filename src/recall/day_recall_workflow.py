@@ -204,7 +204,7 @@ def run():
     evaluate()
 
     @timing
-    def save(input_path, to, cfg):
+    def save(input_path, to):
         cols = cfg.save.output_cols
         partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols)
@@ -405,7 +405,7 @@ def read_hive(path):
 def test_insert():
     # 测试写入
     spark = _init_spark()
-    dt = '2025-07-20'
+    dt = '2025-07-01'
     path = os.path.join(PathConfig.CONF_DIR, 'biz_conf', 'recall_als_2507', 'train.yaml')
     cfg = utils.common_util.read_yml_as_dict(path)
     conn, _ = hive_util.get_connection()
@@ -429,7 +429,7 @@ def test_insert():
 if __name__ == '__main__':
 
     # 召回pipeline
-    run()
+    # run()
 
     # restore()
 
@@ -438,7 +438,7 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    # test_insert()
+    test_insert()
 
     """
     300万id, 10维向量, 耗时19min43s
