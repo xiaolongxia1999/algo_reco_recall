@@ -21,6 +21,7 @@ from recall.core.word2vec import n2v
 from conf.system import PathConfig
 from recall.core import data_loader
 from recall.core import metric
+from utils import hive_util
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
@@ -62,11 +63,13 @@ def _save(df, cols, table, mode='overwrite'):
 def _read_parquet_data(path, spark):
     return spark.read.parquet(path)
 
+
 def _read_config(iteration):
     from utils import common_util
     cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
     config = common_util.read_yml_as_dict(cf_path)
     return config
+
 
 def get_user_history(df, id_col, item_col, rating_col, time_col):
     # todo: 填充时注意，agg_cols都是填充完的，否则collect_list会打乱顺序
@@ -83,8 +86,7 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
 
 
 def run():
-    output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
-    table = None
+    # output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
     iteration = 'recall_als_2507'
     dt = '2025-07-01'
 
@@ -123,11 +125,16 @@ def run():
     n2v_route = n2v_cfg.name
     n2v_recent_n = n2v_cfg.recent_n
 
+    table = cfg.save.table
+
     # 预定义列,中间数据流转用
     rating_col ='rating'
 
     # todo: 换成jdbc读取
     spark = _init_spark()
+    conn = hive_util.get_connection()
+    output_cols = hive_util.get_fieldnames(conn, table)
+
     # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
     #                                        scale=False)
 
@@ -177,7 +184,6 @@ def run():
     df_merge.write.mode('overwrite').parquet(save_path)
 
     def evaluate():
-        from recall.core import metric
         df_hist_seq = df_behavior.select(user_col, 'item_list')
         @F.udf(returnType='array<string>')
         def get_array(c):
@@ -198,6 +204,16 @@ def run():
             print(pdf_summary)
 
     evaluate()
+
+    def save(input_path, to):
+        cols = hive_util.get_fieldnames(conn, table)
+        df = spark.read.parquet(input_path).select(cols)
+        pdf = df.toPandas()
+        data_loader._save(pdf, table=to, dt=dt, conn=conn)
+        print(f"save table succeed! insert {pdf.shape[0]} rows")
+
+    save(save_path, table)
+
 
     def remove_persist():
         # todo: 去除磁盘中的中间数据
@@ -390,7 +406,7 @@ def read_hive(path):
 if __name__ == '__main__':
 
     # 召回pipeline
-    run()
+    # run()
 
     # restore()
 
@@ -399,7 +415,21 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    # 计算ucf召回列表
+    # 测试写入
+    spark = _init_spark()
+    dt = '2025-07-20'
+    def save(input_path, to):
+        conn = hive_util.get_connection()
+        cols = hive_util.get_fieldnames(conn, table)
+        df = spark.read.parquet(input_path).select(cols)
+        pdf = df.toPandas()
+        data_loader._save(pdf, table=to, dt=dt, conn=conn)
+        print(f"save table succeed! insert {pdf.shape[0]} rows")
+
+    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
+    save(save_path, table)
+    print('save table succeed!')
 
     """
     300万id, 10维向量, 耗时19min43s

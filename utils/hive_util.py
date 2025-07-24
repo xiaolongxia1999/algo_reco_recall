@@ -16,23 +16,36 @@ from utils.time_util import timing
 
 def get_connection():
     path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
-    hive_props = common_util.read_yml_as_dict(path)['hive']
+    hive_props = common_util.read_yml_as_dict(path).hive
 
     hive_props1 = parse(hive_props)
     conn = hive.Connection(**hive_props1)
     return conn, hive_props1
 
+
+def get_fieldnames(conn, table):
+    """
+    返回字段名列表
+    :param conn:
+    :param table:
+    :return:
+    """
+    cursor = conn.cursor()
+    cursor.execute(f"DESCRIBE {table}")
+    columns = cursor.fetchall()
+    return [col[0] for col in columns if col[0].strip()]
+
 def parse(hive_props):
-    dic = {}
+    props = {}
     jdbc_url = hive_props.get('jdbc_url')
     host, port = jdbc_url.split('//', maxsplit=1)[1].rsplit('/', maxsplit=1)[0].split(':')
-    dic.update({'host': host,
+    props.update({'host': host,
                 'port': port,
                 'username': hive_props.get('username'),
                 'password': hive_props.get('password'),
                 'auth': 'LDAP',
                 })
-    return dic
+    return props
 
 
 def get_total_count(sql, conn):

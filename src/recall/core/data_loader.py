@@ -98,8 +98,31 @@ def _read_data_hive(sql, partition_num = 64,spark=None):
     res_df = hive_util.read_hive_distribute(sql, output_schema=output_schema, partition_col=partition_col, partition_num=partition_num, spark=spark)
     return res_df
 
+
 def _read_data_hive_single(sql, spark=None):
     return hive_util.read_hive_single(sql, to_spark=True, spark=spark)
+
+
+def _save(pdf, table, dt, conn):
+
+    cursor = conn.cursor()
+    del_sql = f" delete from {table} where dt = '{dt}' "
+    cursor.execute(del_sql)
+
+    cursor.execute(f"DESCRIBE {table}")
+    desc = cursor.fetchall()
+    cols = [col[0] for col in desc if col[0].strip()]  # 返回字段名列表
+
+    data = pdf[cols].values.tolist()
+    tmpl = ', '.join( ['%s'] * len(cols) )
+    insert_sql = f"""
+    INSERT INTO {table} PARTITION (dt='{dt}')
+    VALUES ({tmpl})
+    """
+    cursor.executemany(insert_sql, data)
+    conn.commit()
+    cursor.close()
+
 
 if __name__ == '__main__':
 

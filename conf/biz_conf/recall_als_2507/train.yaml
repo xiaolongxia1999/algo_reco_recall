@@ -50,6 +50,7 @@ route:
     recent_n: 20  # 最近n条点击过的item
 
 save:
-  table:
+  table: ai_muslim.ai_muslim_algo_rec_recall_post_list
+
 
 
