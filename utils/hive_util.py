@@ -35,6 +35,7 @@ def get_fieldnames(conn, table):
     columns = cursor.fetchall()
     return [col[0] for col in columns if col[0].strip()]
 
+
 def parse(hive_props):
     props = {}
     jdbc_url = hive_props.get('jdbc_url')

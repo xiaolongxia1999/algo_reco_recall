@@ -13,6 +13,7 @@ from pyspark.sql import functions as F
 from conf.system import PathConfig
 from spark_util import _init_spark
 from utils import hive_util
+from utils.time_util import timing
 
 
 def _read_data_test(cols=[], spark=None, scale=False):
@@ -103,22 +104,22 @@ def _read_data_hive_single(sql, spark=None):
     return hive_util.read_hive_single(sql, to_spark=True, spark=spark)
 
 
-def _save(pdf, table, dt, conn):
+@timing
+def _save(pdf, table, cols, partition_col, dt, conn):
 
     cursor = conn.cursor()
-    del_sql = f" delete from {table} where dt = '{dt}' "
-    cursor.execute(del_sql)
-
-    cursor.execute(f"DESCRIBE {table}")
-    desc = cursor.fetchall()
-    cols = [col[0] for col in desc if col[0].strip()]  # 返回字段名列表
+    cols = [i for i in cols if i != partition_col]
+    # del_sql = f" delete from {table} where dt = '{dt}' "
+    # cursor.execute(del_sql)
 
     data = pdf[cols].values.tolist()
     tmpl = ', '.join( ['%s'] * len(cols) )
     insert_sql = f"""
-    INSERT INTO {table} PARTITION (dt='{dt}')
+    INSERT INTO {table} PARTITION ({partition_col}='{dt}')
     VALUES ({tmpl})
     """
+    print(insert_sql)
+    print(f'inser {len(data)} rows')
     cursor.executemany(insert_sql, data)
     conn.commit()
     cursor.close()

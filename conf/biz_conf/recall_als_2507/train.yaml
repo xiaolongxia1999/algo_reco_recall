@@ -51,6 +51,13 @@ route:
 
 save:
   table: ai_muslim.ai_muslim_algo_rec_recall_post_list
+  output_cols:
+    - user_id
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+  partition_col: 'dt'
 
 
 

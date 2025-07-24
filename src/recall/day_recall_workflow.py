@@ -10,8 +10,10 @@ import os.path
 import os.path as osp
 
 import numpy as np
+import pandas as pd
 from pyspark.sql import functions as F
 
+import utils.common_util
 from spark_util import _init_spark
 from recall.core.als import get_user_item_embedding, build_rating
 from recall.core.ann_search import distribute_ann_search_faiss
@@ -22,6 +24,7 @@ from conf.system import PathConfig
 from recall.core import data_loader
 from recall.core import metric
 from utils import hive_util
+from utils.time_util import timing
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
@@ -128,7 +131,7 @@ def run():
     # todo: 换成jdbc读取
     spark = _init_spark()
     conn, _ = hive_util.get_connection()
-    output_cols = hive_util.get_fieldnames(conn, table)
+    output_cols = cfg.save.output_cols
 
     # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
     #                                        scale=False)
@@ -200,11 +203,13 @@ def run():
 
     evaluate()
 
-    def save(input_path, to):
-        cols = hive_util.get_fieldnames(conn, table)
+    @timing
+    def save(input_path, to, cfg):
+        cols = cfg.save.output_cols
+        partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols)
         pdf = df.toPandas()
-        data_loader._save(pdf, table=to, dt=dt, conn=conn)
+        data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
         print(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save(save_path, table)
@@ -397,6 +402,28 @@ def read_hive(path):
 
     conn.close()
 
+def test_insert():
+    # 测试写入
+    spark = _init_spark()
+    dt = '2025-07-20'
+    path = os.path.join(PathConfig.CONF_DIR, 'biz_conf', 'recall_als_2507', 'train.yaml')
+    cfg = utils.common_util.read_yml_as_dict(path)
+    conn, _ = hive_util.get_connection()
+
+    @timing
+    def save(input_path, to):
+        cols = cfg.save.output_cols
+        partition_col = cfg.save.partition_col
+        df = spark.read.parquet(input_path).select(cols).limit(100)
+        pdf = df.toPandas()
+        data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
+        print(f"save table succeed! insert {pdf.shape[0]} rows")
+
+    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
+    save(save_path, table)
+    print('save table succeed!')
+
 
 if __name__ == '__main__':
 
@@ -410,21 +437,7 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    # 测试写入
-    spark = _init_spark()
-    dt = '2025-07-20'
-    def save(input_path, to):
-        conn, _ = hive_util.get_connection()
-        cols = hive_util.get_fieldnames(conn, table)
-        df = spark.read.parquet(input_path).select(cols).limit(100)
-        pdf = df.toPandas()
-        data_loader._save(pdf, table=to, dt=dt, conn=conn)
-        print(f"save table succeed! insert {pdf.shape[0]} rows")
-
-    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
-    save(save_path, table)
-    print('save table succeed!')
+    test_insert()
 
     """
     300万id, 10维向量, 耗时19min43s
