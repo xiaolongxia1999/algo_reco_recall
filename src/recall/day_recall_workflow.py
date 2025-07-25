@@ -25,6 +25,8 @@ from recall.core import data_loader
 from recall.core import metric
 from utils import hive_util
 from utils.time_util import timing
+from lib import log
+
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
@@ -34,7 +36,6 @@ def build_data(spark, row_num, vec_dim, cols):
     arr1 = list(zip(ids, arr))
     df = spark.sparkContext.parallelize(arr1).toDF(cols)
     df = df.withColumn(id_col, F.col(id_col).cast('string'))
-    print("schema")
     df.printSchema()
     return df
 
@@ -139,14 +140,14 @@ def run():
     start, end = '2025-07-18', '2025-07-20'
     sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
 
-    print("start load data...")
+    log.logger.info("start load data...")
     # input_df = data_loader._read_data_hive(sql, partition_num=64, spark=spark)
     input_df = data_loader._read_data_hive_single(sql, spark=spark)
     input_df = input_df.cache()
 
     if filter_expr:
         input_df = input_df.where(filter_expr)
-    print(f"input data count: {input_df.count()}")
+    log.logger.info(f"input data count: {input_df.count()}")
 
     df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
 
@@ -199,8 +200,8 @@ def run():
             df = spark.read.parquet(path).withColumn('recall_list', get_array('post_list'))
             joined = df_hist_seq.join(df, on=user_col, how='left')
             pdf_summary = metric.summary(joined, truth_col='item_list', prediction_col='recall_list', ndcg_k=None, top_ks=[10, 50, 100])
-            print(f"recall partition metrics, [{recall_name}]: ")
-            print(pdf_summary)
+            log.logger.info(f"recall partition metrics, [{recall_name}]: ")
+            log.logger.info(pdf_summary)
 
     evaluate()
 
@@ -211,7 +212,7 @@ def run():
         df = spark.read.parquet(input_path).select(cols)
         pdf = df.toPandas()
         data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
-        print(f"save table succeed! insert {pdf.shape[0]} rows")
+        log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save(save_path, table)
 
@@ -290,7 +291,7 @@ def restore():
 
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     df_merge.write.mode('overwrite').parquet(save_path)
-    print(f"merge done, save: {save_path}")
+    log.logger.info(f"merge done, save: {save_path}")
 
 
 def evaluate():
@@ -344,7 +345,7 @@ def evaluate():
         joined = df_behavior.join(df, on=user_col, how='inner').select(df_behavior[user_col], truth_col, prediction_col)
 
         _summary = metric.summary(joined, truth_col=truth_col, prediction_col=prediction_col)
-        print(f"route [{route}] summary:\n{_summary}")
+        log.logger.info(f"route [{route}] summary:\n{_summary}")
 
 
 def test_hive_conn():
@@ -352,7 +353,7 @@ def test_hive_conn():
     from recall.core.data_loader import _read_data_hive
 
     import os
-    print(os.environ['JAVA_HOME'])
+    log.logger.info(os.environ['JAVA_HOME'])
     df = _read_data_hive()
 
     from pyspark.sql import SparkSession
@@ -417,17 +418,19 @@ def test_insert():
         partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols).limit(100)
         pdf = df.toPandas()
-        print(f"load succeed, size: {pdf.shape[0]}")
+        log.logger.info(f"load succeed, size: {pdf.shape[0]}")
         data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
-        print(f"save table succeed! insert {pdf.shape[0]} rows")
+        log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
     save(save_path, table)
-    print('save table succeed!')
+    log.logger.info('save table succeed!')
 
 
 if __name__ == '__main__':
+
+    log.init_logger('spark')
 
     # 召回pipeline
     run()
