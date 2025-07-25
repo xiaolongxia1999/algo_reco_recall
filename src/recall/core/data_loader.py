@@ -172,7 +172,7 @@ def _save_by_row(pdf, table, cols, partition_col, dt, conn):
         cursor.executemany(insert_sql, data)
     except:
         conn.rollback()
-        # traceback.print_exc()
+        traceback.print_exc()
     finally:
         cursor.close()
 
