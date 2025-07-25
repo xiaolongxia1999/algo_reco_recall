@@ -417,10 +417,12 @@ def test_insert():
     def save(input_path, to):
         cols = cfg.save.output_cols
         partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols).limit(10000)
+        df = spark.read.parquet(input_path).select(cols).limit(1000)
         pdf = df.toPandas()
         log.logger.info(f"load succeed, size: {pdf.shape[0]}")
-        data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
+
+        data_loader._save_by_row(pdf, to, cols, partition_col, dt, conn)
+        # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, engine=engine)
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')

@@ -105,66 +105,57 @@ def _read_data_hive_single(sql, spark=None):
     return hive_util.read_hive_single(sql, to_spark=True, spark=spark)
 
 
-@timing
-def _save(pdf, table, cols, partition_col, dt, conn):
-    import tempfile
+# @timing
+# def _save(pdf, table, cols, partition_col, dt, engine, chunksize=1000):
+#     pdf.to_sql(table, engine, if_exists='append', method='multi', index=False, chunksize=chunksize)
 
 
-    # 步骤1: 创建临时CSV文件（不包含分区字段）
-    with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
-        # 只写入非分区字段
-        pdf.drop(columns=['dt']).to_csv(f, index=False, header=False)
-        local_csv_path = f.name
+# @timing
+# def _save(pdf, table, cols, partition_col, dt, conn):
+#     import tempfile
+#
+#     # 步骤1: 创建临时CSV文件（不包含分区字段）
+#     with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
+#         # 只写入非分区字段
+#         pdf.to_csv(f, index=False, header=False)
+#         local_csv_path = 'file:' + f.name
+#
+#     cursor = conn.cursor()
+#     try:
+#         # 步骤3: 创建临时表（内部表）
+#         temp_table = "temp_table_" + pd.Timestamp.now().strftime('%Y%m%d%H%M%S')
+#
+#         # 步骤4: 直接从本地加载数据到临时表
+#         load_sql = f"""
+#         LOAD DATA LOCAL INPATH '{local_csv_path}'
+#         OVERWRITE INTO TABLE {table} PARTITION({partition_col}='{dt}')
+#         """
+#         cursor.execute(load_sql)
+#
+#         # 步骤5: 从临时表插入到分区表（动态分区）
+#         cursor.execute("SET hive.exec.dynamic.partition=true")
+#         cursor.execute("SET hive.exec.dynamic.partition.mode=nonstrict")
+#
+#         # insert_sql = f"""
+#         # INSERT OVERWRITE TABLE {table} PARTITION({partition_col}='{dt}')
+#         # SELECT * FROM {temp_table} t
+#         # """
+#         # cursor.execute(insert_sql)
+#
+#         conn.commit()
+#         print(f"insert overwrite table `{table}` done!")
+#
+#     finally:
+#         # 步骤6: 清理资源
+#         cursor.execute(f"DROP TABLE IF EXISTS {temp_table}")
+#         os.unlink(local_csv_path)  # 删除本地临时文件
+#         cursor.close()
+#         conn.close()
 
-    cursor = conn.cursor()
-    try:
-        # 步骤3: 创建临时表（内部表）
-        temp_table = "temp_table_" + pd.Timestamp.now().strftime('%Y%m%d%H%M%S')
-
-        create_temp_sql = f"""
-        CREATE TABLE IF NOT EXISTS {temp_table} (
-            user_id string,
-            post_list string,
-            recall_partition string,
-            create_time string,
-            update_time string
-        )
-        ROW FORMAT DELIMITED
-        FIELDS TERMINATED BY ','
-        STORED AS TEXTFILE
-        """
-        cursor.execute(create_temp_sql)
-
-        # 步骤4: 直接从本地加载数据到临时表
-        load_sql = f"""
-        LOAD DATA LOCAL INPATH '{local_csv_path}' 
-        OVERWRITE INTO TABLE {temp_table}
-        """
-        cursor.execute(load_sql)
-
-        # 步骤5: 从临时表插入到分区表（动态分区）
-        cursor.execute("SET hive.exec.dynamic.partition=true")
-        cursor.execute("SET hive.exec.dynamic.partition.mode=nonstrict")
-
-        insert_sql = f"""
-        INSERT OVERWRITE TABLE {table} PARTITION({partition_col}='{dt}')
-        SELECT * FROM {temp_table} t
-        """
-        cursor.execute(insert_sql)
-
-        conn.commit()
-        print(f"insert overwrite table `{table}` done!")
-
-    finally:
-        # 步骤6: 清理资源
-        cursor.execute(f"DROP TABLE IF EXISTS {temp_table}")
-        os.unlink(local_csv_path)  # 删除本地临时文件
-        cursor.close()
-        conn.close()
 
 @timing
 def _save_by_row(pdf, table, cols, partition_col, dt, conn):
-
+    import traceback
     cursor = conn.cursor()
     cols = [i for i in cols if i != partition_col]
     # del_sql = f" delete from {table} where dt = '{dt}' "
@@ -177,16 +168,24 @@ def _save_by_row(pdf, table, cols, partition_col, dt, conn):
     VALUES ({tmpl})
     """
     print('insert template' + insert_sql)
-    idx = 0
-    for record in data:
-        cursor.execute(insert_sql, record)
-        idx += 1
-        if idx % 1000 == 0:
-            print(f"write {idx} rows")
-    print(f"done! write total {idx} rows!")
-    conn.commit()
-    cursor.close()
-    return idx
+    try:
+        cursor.executemany(insert_sql, data)
+    except:
+        conn.rollback()
+        # traceback.print_exc()
+    finally:
+        cursor.close()
+
+    # idx = 0
+    # for record in data:
+    #     cursor.execute(insert_sql, record)
+    #     idx += 1
+    #     if idx % 1000 == 0:
+    #         print(f"write {idx} rows")
+    # print(f"done! write total {idx} rows!")
+    # conn.commit()
+    # cursor.close()
+    # return idx
 
 
 if __name__ == '__main__':
