@@ -91,7 +91,7 @@ def summary(df, truth_col, prediction_col, ndcg_k=None, top_ks=[10, 50, 100]):
 
     _summary = metrics.toPandas().transpose().rename(columns={0:'metric(%)'})
     _summary['metric(%)'] = _summary['metric(%)'].apply(lambda x: x*100).apply(lambda x: f'{x:.2f}')
-    _summary.sort_values(by='metric(%)', ascending=True, inplace=True)
+    _summary.sort_index(ascending=True, inplace=True)
     return _summary
 
 

@@ -107,6 +107,63 @@ def _read_data_hive_single(sql, spark=None):
 
 @timing
 def _save(pdf, table, cols, partition_col, dt, conn):
+    import tempfile
+
+
+    # 步骤1: 创建临时CSV文件（不包含分区字段）
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
+        # 只写入非分区字段
+        pdf.drop(columns=['dt']).to_csv(f, index=False, header=False)
+        local_csv_path = f.name
+
+    cursor = conn.cursor()
+    try:
+        # 步骤3: 创建临时表（内部表）
+        temp_table = "temp_table_" + pd.Timestamp.now().strftime('%Y%m%d%H%M%S')
+
+        create_temp_sql = f"""
+        CREATE TABLE IF NOT EXISTS {temp_table} (
+            user_id string,
+            post_list string,
+            recall_partition string,
+            create_time string,
+            update_time string
+        )
+        ROW FORMAT DELIMITED
+        FIELDS TERMINATED BY ','
+        STORED AS TEXTFILE
+        """
+        cursor.execute(create_temp_sql)
+
+        # 步骤4: 直接从本地加载数据到临时表
+        load_sql = f"""
+        LOAD DATA LOCAL INPATH '{local_csv_path}' 
+        OVERWRITE INTO TABLE {temp_table}
+        """
+        cursor.execute(load_sql)
+
+        # 步骤5: 从临时表插入到分区表（动态分区）
+        cursor.execute("SET hive.exec.dynamic.partition=true")
+        cursor.execute("SET hive.exec.dynamic.partition.mode=nonstrict")
+
+        insert_sql = f"""
+        INSERT OVERWRITE TABLE {table} PARTITION({partition_col}='{dt}')
+        SELECT * FROM {temp_table} t
+        """
+        cursor.execute(insert_sql)
+
+        conn.commit()
+        print(f"insert overwrite table `{table}` done!")
+
+    finally:
+        # 步骤6: 清理资源
+        cursor.execute(f"DROP TABLE IF EXISTS {temp_table}")
+        os.unlink(local_csv_path)  # 删除本地临时文件
+        cursor.close()
+        conn.close()
+
+@timing
+def _save_by_row(pdf, table, cols, partition_col, dt, conn):
 
     cursor = conn.cursor()
     cols = [i for i in cols if i != partition_col]

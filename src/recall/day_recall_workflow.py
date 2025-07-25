@@ -211,6 +211,7 @@ def run():
         partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols)
         pdf = df.toPandas()
+        log.logger.info(f"finish collect data! start insert into `{to}` ")
         data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
@@ -407,7 +408,7 @@ def read_hive(path):
 def test_insert():
     # 测试写入
     spark = _init_spark()
-    dt = '2025-07-01'
+    dt = '2025-07-20'
     path = os.path.join(PathConfig.CONF_DIR, 'biz_conf', 'recall_als_2507', 'train.yaml')
     cfg = utils.common_util.read_yml_as_dict(path)
     conn, _ = hive_util.get_connection()
@@ -416,7 +417,7 @@ def test_insert():
     def save(input_path, to):
         cols = cfg.save.output_cols
         partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols).limit(100)
+        df = spark.read.parquet(input_path).select(cols).limit(10000)
         pdf = df.toPandas()
         log.logger.info(f"load succeed, size: {pdf.shape[0]}")
         data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
@@ -433,7 +434,7 @@ if __name__ == '__main__':
     log.init_logger('spark')
 
     # 召回pipeline
-    run()
+    # run()
 
     # restore()
 
@@ -442,7 +443,7 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    # test_insert()
+    test_insert()
 
     """
     300万id, 10维向量, 耗时19min43s
