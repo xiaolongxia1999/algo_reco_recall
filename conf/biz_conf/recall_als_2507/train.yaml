@@ -6,7 +6,7 @@ data:
     click_ts_col: "click_timestamp"
     click_col: "is_click"
   interest_expr: " is_click=1 "   # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
-  sample_days: 1
+  sample_days: 1                  # 近N天用户行为日志，越大，有召回结果的用户越多
 
 # ALS训练、评估配置
 als:
