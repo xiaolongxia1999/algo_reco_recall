@@ -6,7 +6,7 @@ data:
     click_ts_col: "click_timestamp"
     click_col: "is_click"
   interest_expr: " is_click=1 "   # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
-  sample_days: 1                  # 近N天用户行为日志，越大，有召回结果的用户越多
+  sample_days: 5                  # 近N天用户行为日志，越大，有召回结果的用户越多
 
 # ALS训练、评估配置
 als:
@@ -16,7 +16,7 @@ als:
     is_click: 1.0           # 评分矩阵的权重(各label加权), k:列名; value: 权重
     is_praise: 3.0
     is_comment: 5.0
-  rank: 2   # 隐向量维度
+  rank: 8   # 隐向量维度
   max_iter: 1
   reg_param: 0.01
   test_ratio: 0.0           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
@@ -25,11 +25,11 @@ als:
 
 # node2vec训练参数
 node2vec:
-  vector_size: 2
+  vector_size: 8
   window: 50
   min_count: 1
   workers: 4
-  epochs: 1
+  epochs: 2
 
 route:
   ucf:
