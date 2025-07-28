@@ -159,7 +159,7 @@ def run(iteration, dt):
     sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
     schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
     log.logger.info("start load data...")
-    input_df = data_loader._read_data_hive_single(sql, spark=spark, schema=schema)
+    input_df = data_loader._read_data_hive_single(sql, spark=spark, schema=schema, logger=log.logger)
     # input_df = input_df.cache()
 
     if filter_expr:
