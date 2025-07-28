@@ -96,7 +96,7 @@ def query_hive_slice(slice_info, sql, cols, orderby, hive_props):
 
 
 @timing
-def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False):
+def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False, schema=None):
     if not conn:
         conn, hive_props1 = get_connection()
     print("hive connected!")
@@ -117,7 +117,8 @@ def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False
     if to_spark:
         if spark is None:
             raise Exception('no spark session')
-        df = spark.sparkContext.parallelize(results).toDF(schema=headers)
+        _schema = schema if schema else headers
+        df = spark.sparkContext.parallelize(results).toDF(schema=_schema)
         return df
     if to_pandas:
         return pd.DataFrame(results, columns=headers)

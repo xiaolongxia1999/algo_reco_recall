@@ -79,8 +79,8 @@ def _read_data_hive(sql, partition_num = 64,spark=None):
     return res_df
 
 
-def _read_data_hive_single(sql, spark=None):
-    return hive_util.read_hive_single(sql, to_spark=True, spark=spark)
+def _read_data_hive_single(sql, spark=None, schema=None):
+    return hive_util.read_hive_single(sql, to_spark=True, spark=spark, schema=schema)
 
 
 @timing
