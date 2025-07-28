@@ -44,6 +44,8 @@ def _parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
     parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
+    parser.add_argument('--restore', action='store_true', required=False, help='任务执行日期')
+
     args = parser.parse_args()
     return args
 
@@ -233,7 +235,7 @@ def run(iteration, dt):
         log.logger.info(f"na counts: {na_counts}")
         log.logger.info(f"finish collect data! start insert into `{to}` ")
         conn, _ = hive_util.get_connection()
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000, logger=log.logger)
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
         conn.close()
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
@@ -249,12 +251,7 @@ def run(iteration, dt):
     # _save(df_merge, output_cols, table, mode='overwrite')
 
 
-def restore():
-    output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
-    table = None
-    iteration = 'recall_als_2507'
-    dt = '2025-07-01'
-
+def restore(iteration, dt):
     cfg = _read_config(iteration)
 
     data_cfg = cfg.data
@@ -289,32 +286,24 @@ def restore():
     # todo: 换成jdbc读取
     spark = _init_spark()
 
-    input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
-                                           scale=True)
-
-    df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
-
-    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-
-
-    u_similar_path = '/home/ec2-user/chengliang/muslim_reco_recall/data/similar_candidate_for_ucf'
-    i_similar_path = '/home/ec2-user/chengliang/muslim_reco_recall/data/similar_candidate_for_icf'
-
-    ucf_save_path = ucf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
-                        item_id_col=item_col, output_col='post_list', limit=ucf_cfg.limit, ann_search_path=u_similar_path,
-                        recall_partition=ucf_route)
-
-    icf_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
-                        item_id_col=item_col, output_col='post_list', limit=icf_cfg.limit, ann_search_path=i_similar_path,
-                        recall_partition=icf_route, recent_n=icf_recent_n)
-
-    df_recall_result_paths = [ucf_save_path, icf_save_path]
-
-    df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
-
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    df_merge.write.mode('overwrite').parquet(save_path)
-    log.logger.info(f"merge done, save: {save_path}")
+    table = cfg.save.table
+
+    @timing
+    def save(input_path, to):
+        cols = cfg.save.output_cols
+        partition_col = cfg.save.partition_col
+        df = spark.read.parquet(input_path).select(cols)
+        pdf = df.toPandas()
+        na_counts = pdf.isna().sum()
+        log.logger.info(f"na counts: {na_counts}, data count: {pdf.shape[0]}")
+        log.logger.info(f"finish collect data! start insert into `{to}` ")
+        conn, _ = hive_util.get_connection()
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
+        conn.close()
+        log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
+
+    save(save_path, table)
 
 
 def evaluate():
@@ -372,10 +361,12 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # 召回pipeline
-    run(args.iteration, args.dt)
-
-    # restore()
+    # # 召回pipeline
+    if args.restore:
+        log.logger.info("restore data start...")
+        restore(args.iteration, args.dt)
+    else:
+        run(args.iteration, args.dt)
 
     """
     300万id, 10维向量, 耗时19min43s
