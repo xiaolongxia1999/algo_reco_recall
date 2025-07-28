@@ -150,7 +150,6 @@ def run(iteration, dt):
     rating_col ='rating'
 
     spark = _init_spark()
-    conn, _ = hive_util.get_connection()
     output_cols = cfg.save.output_cols
 
     start = date_util.date_minus(dt, days, fmt='%Y-%m-%d')
@@ -159,7 +158,9 @@ def run(iteration, dt):
     sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
     schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
     log.logger.info("start load data...")
-    input_df = data_loader._read_data_hive_single(sql, spark=spark, schema=schema, logger=log.logger)
+    conn, _ = hive_util.get_connection()
+    input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
+    conn.close()
     # input_df = input_df.cache()
 
     if filter_expr:
@@ -231,13 +232,12 @@ def run(iteration, dt):
         na_counts = pdf.isna().sum()
         log.logger.info(f"na counts: {na_counts}")
         log.logger.info(f"finish collect data! start insert into `{to}` ")
+        conn, _ = hive_util.get_connection()
         data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000, logger=log.logger)
-
+        conn.close()
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save(save_path, table)
-
-    conn.close()
 
 
     def remove_persist():
@@ -354,12 +354,6 @@ def evaluate():
     def prediction(s):
         dic = json.loads(s)
         return list(dic.keys())
-        #
-        # try:
-        #     dic = json.loads(s)
-        #     return list(dic.keys())
-        # except:
-        #     return []
 
     for path in paths:
         route = os.path.basename(path)
@@ -370,155 +364,6 @@ def evaluate():
         _summary = metric.summary(joined, truth_col=truth_col, prediction_col=prediction_col)
         log.logger.info(f"route [{route}] summary:\n{_summary}")
 
-
-def test_hive_conn():
-    # todo: spark通过hive-jdbc连不上，就用spark+pyhive(自己实现本地jdbc读取)
-    from recall.core.data_loader import _read_data_hive
-
-    import os
-    log.logger.info(os.environ['JAVA_HOME'])
-    df = _read_data_hive()
-
-    from pyspark.sql import SparkSession
-
-    spark = SparkSession.builder \
-        .appName("PySpark HiveServer2 Connection") \
-        .config("spark.driver.extraClassPath", "/Users/yalla/PycharmProjects/muslim_reco_recall/lib/jar/hive-jdbc-2.1.1-cdh6.3.2.jar") \
-        .getOrCreate()
-
-    # JDBC 连接参数
-    jdbc_url = "jdbc:hive2://172.28.22.53:10000/default"
-    connection_properties = {
-        "user": "ai_muslim_v202507",
-        "password": "ai_muslim_1234",
-        "driver": "org.apache.hive.jdbc.HiveDriver"
-    }
-
-    # 读取表
-    df = spark.read.jdbc(
-        url=jdbc_url,
-        table="dwd_muslim.dwd_muslim_kafka__ch_user_keep_incr",
-        properties=connection_properties
-    )
-
-    df.show()
-
-
-def read_hive(path):
-    from pyhive import hive
-    import pandas as pd
-    from utils import common_util
-
-    path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
-    hive_props = common_util.read_yml_as_dict(path)['hive']
-
-    jdbc_url = hive_props.pop('jdbc_url')
-    host, port = jdbc_url.split('//', maxsplit=1)[1].rsplit('/', maxsplit=1)[0].split(':')
-    hive_props.update({'host': host, 'port': port})
-    conn = hive.connect(**hive_props, auth='LDAP')
-
-    sql = """
-    select * from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr 
-    where dt='2025-07-16'                  
-    limit 1
-    """
-
-    df = pd.read_sql(sql, conn)
-
-    conn.close()
-
-def test_insert():
-    # 测试写入
-    spark = _init_spark()
-    dt = '2025-07-19'
-    path = os.path.join(PathConfig.CONF_DIR, 'biz_conf', 'recall_als_2507', 'train.yaml')
-    cfg = utils.common_util.read_yml_as_dict(path)
-    conn, hive_props = hive_util.get_connection()
-
-    @timing
-    def save(input_path, to):
-        cols = cfg.save.output_cols
-        partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols) #.limit(20000)
-
-        # spark.sql("SET hive.exec.dynamic.partition=true")
-        # spark.sql("SET hive.exec.dynamic.partition.mode=nonstrict")
-        # jdbc_url = "jdbc:hive2://backend_prod_ai:Vrckhs_I2eW8__qa:nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000/?auth=LDAP"
-        # properties = {
-        #     "user": "backend_prod_ai",
-        #     "password": "Vrckhs_I2eW8__qa",
-        #     "driver": "org.apache.hive.jdbc.HiveDriver"
-        # }
-        # df.createOrReplaceTempView("temp_view")
-        # spark.sql(f"""
-        # INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
-        # SELECT * FROM temp_view
-        # """)
-        pdf = df.fillna('').toPandas()
-        log.logger.info(f"load succeed, size: {pdf.shape[0]}")
-
-        # 创建连接
-        # data_loader._save_by_row(pdf, to, cols, partition_col, dt, conn)
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000, logger=log.logger)
-        # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, engine=engine)
-        log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
-
-    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
-    save(save_path, table)
-    log.logger.info('save table succeed!')
-    conn.close()
-
-
-def test_spark():
-    from pyspark.sql import SparkSession
-    spark = (SparkSession.builder
-             .config("spark.jars", "/home/ec2-user/chengliang/miniconda3/envs/test_spark/lib/python3.7/site-packages/pyspark/jars/hive-jdbc-1.2.1.spark2.jar")
-             .enableHiveSupport()
-             .getOrCreate())
-    input_path = 'file:/home/ec2-user/chengliang//muslim_reco_recall/data/result/merged'
-    dt = '2025-07-20'
-    to = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
-    partition_col = 'dt'
-    cols = ['user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
-    # df = spark.read.parquet(input_path).select(cols).limit(150)
-
-    jdbc_url = "jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000/?auth=LDAP;hive.server2.protocol.version=v6"
-    properties = {
-        "user": "backend_prod_ai",
-        "password": "Vrckhs_I2eW8__qa",
-        "driver": "org.apache.hive.jdbc.HiveDriver"  # 必须准确
-    }
-
-    df = spark.read \
-        .jdbc(url=jdbc_url,
-              table="(SELECT * from ai_muslim.ai_muslim_algo_rec_recall_post_list limit 1 ) tmp",  # 简单测试查询
-              properties=properties)
-
-    # df.write.jdbc(jdbc_url, table=to, mode='append', properties=properties)
-    #
-    # df.write \
-    #     .format("jdbc") \
-    #     .option("url", jdbc_url) \
-    #     .option("dbtable", to) \
-    #     .option("user", properties["user"]) \
-    #     .option("password", properties["password"]) \
-    #     .mode("append") \
-    #     .save()
-    #
-    # df.write.jdbc(table=to, mode="append")
-    #
-    # df.createOrReplaceTempView("temp_view")
-    # spark.sql(f"""
-    # INSERT OVERWRITE TABLE {to}  PARTITION({partition_col}='{dt}')
-    # SELECT * FROM temp_view
-    # """)
-    #
-    # df.createOrReplaceTempView("temp_view")
-    # spark.sql(f"""
-    # INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
-    # SELECT * FROM temp_view
-    # """)
 
 if __name__ == '__main__':
 
@@ -531,15 +376,6 @@ if __name__ == '__main__':
     run(args.iteration, args.dt)
 
     # restore()
-
-    # # 评估
-    # evaluate()
-
-    # test_hive_conn()
-
-    # test_insert()
-
-    # test_spark()
 
     """
     300万id, 10维向量, 耗时19min43s
