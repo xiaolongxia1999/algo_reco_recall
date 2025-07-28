@@ -525,7 +525,7 @@ if __name__ == '__main__':
     _log_args()
 
     # 召回pipeline
-    run(args.iteration, args.dt, args.days)
+    run(args.iteration, args.dt)
 
     # restore()
 
