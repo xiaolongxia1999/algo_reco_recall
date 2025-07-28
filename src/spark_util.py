@@ -16,7 +16,7 @@ def _init_spark():
              .master('local[*]')
              .config('spark.jars', ','.join(PathConfig.SPARK_UDF_JAR))
              .config("spark.executor.memory", "24g")
-             .config("spark.driver.memory", "2g")
+             .config("spark.driver.memory", "4g")
              .config("spark.executor.cores", "8")
              .config("spark.executor.instances", "2")
              .config("spark.sql.shuffle.partitions", "64")
