@@ -13,9 +13,12 @@ hive:
   jdbc_url: jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000
   username: backend_prod_ai
   password: Vrckhs_I2eW8__qa
-
-
-
+  configuration:
+    'hive.exec.dynamic.partition.mode': 'nonstrict'
+    'hive.optimize.sort.dynamic.partition': 'true'
+    'hive.exec.compress.output': 'true'
+    'hive.exec.parallel': 'true'
+    'hive.txn.manager': 'org.apache.hadoop.hive.ql.lockmgr.DummyTxnManager'
 
 
 

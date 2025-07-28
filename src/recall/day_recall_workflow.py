@@ -212,7 +212,8 @@ def run():
         df = spark.read.parquet(input_path).select(cols)
         pdf = df.toPandas()
         log.logger.info(f"finish collect data! start insert into `{to}` ")
-        data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn)
+        # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save(save_path, table)
@@ -411,17 +412,35 @@ def test_insert():
     dt = '2025-07-20'
     path = os.path.join(PathConfig.CONF_DIR, 'biz_conf', 'recall_als_2507', 'train.yaml')
     cfg = utils.common_util.read_yml_as_dict(path)
-    conn, _ = hive_util.get_connection()
+    conn, hive_props = hive_util.get_connection()
 
     @timing
     def save(input_path, to):
         cols = cfg.save.output_cols
         partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols).limit(1000)
+        df = spark.read.parquet(input_path).select(cols).limit(10000)
+
+        # spark.sql("SET hive.exec.dynamic.partition=true")
+        # spark.sql("SET hive.exec.dynamic.partition.mode=nonstrict")
+        # jdbc_url = "jdbc:hive2://backend_prod_ai:Vrckhs_I2eW8__qa:nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000/?auth=LDAP"
+        # properties = {
+        #     "user": "backend_prod_ai",
+        #     "password": "Vrckhs_I2eW8__qa",
+        #     "driver": "org.apache.hive.jdbc.HiveDriver"
+        # }
+        # df.createOrReplaceTempView("temp_view")
+        # spark.sql(f"""
+        # INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
+        # SELECT * FROM temp_view
+        # """)
+
         pdf = df.toPandas()
         log.logger.info(f"load succeed, size: {pdf.shape[0]}")
 
-        data_loader._save_by_row(pdf, to, cols, partition_col, dt, conn)
+        # 创建连接
+
+        # data_loader._save_by_row(pdf, to, cols, partition_col, dt, conn)
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn)
         # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, engine=engine)
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
@@ -430,6 +449,56 @@ def test_insert():
     save(save_path, table)
     log.logger.info('save table succeed!')
 
+
+def test_spark():
+    from pyspark.sql import SparkSession
+    spark = (SparkSession.builder
+             .config("spark.jars", "/home/ec2-user/chengliang/miniconda3/envs/test_spark/lib/python3.7/site-packages/pyspark/jars/hive-jdbc-1.2.1.spark2.jar")
+             .enableHiveSupport()
+             .getOrCreate())
+    input_path = 'file:/home/ec2-user/chengliang//muslim_reco_recall/data/result/merged'
+    dt = '2025-07-20'
+    to = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
+    partition_col = 'dt'
+    cols = ['user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
+    df = spark.read.parquet(input_path).select(cols).limit(150)
+
+    jdbc_url = "jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000/?auth=LDAP"
+    properties = {
+        "user": "backend_prod_ai",
+        "password": "Vrckhs_I2eW8__qa",
+        "driver": "org.apache.hive.jdbc.HiveDriver"  # 必须准确
+    }
+
+    # df = spark.read \
+    #     .jdbc(url=jdbc_url,
+    #           table="(SELECT * from ai_muslim.ai_muslim_algo_rec_recall_post_list limit 1 ) tmp",  # 简单测试查询
+    #           properties=properties)
+
+    df.write.jdbc(jdbc_url, table=to, mode='append', properties=properties)
+
+    df.write \
+        .format("jdbc") \
+        .option("url", jdbc_url) \
+        .option("dbtable", to) \
+        .option("user", properties["user"]) \
+        .option("password", properties["password"]) \
+        .mode("append") \
+        .save()
+
+    df.write.jdbc(table=to, mode="append")
+
+    df.createOrReplaceTempView("temp_view")
+    spark.sql(f"""
+    INSERT OVERWRITE TABLE {to}  PARTITION({partition_col}='{dt}')
+    SELECT * FROM temp_view
+    """)
+
+    df.createOrReplaceTempView("temp_view")
+    spark.sql(f"""
+    INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
+    SELECT * FROM temp_view
+    """)
 
 if __name__ == '__main__':
 

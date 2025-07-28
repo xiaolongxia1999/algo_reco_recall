@@ -19,7 +19,8 @@ def get_connection():
     hive_props = common_util.read_yml_as_dict(path).hive
 
     hive_props1 = parse(hive_props)
-    conn = hive.Connection(**hive_props1)
+    configuration = hive_props.configuration
+    conn = hive.Connection(**hive_props1, configuration=configuration)
     return conn, hive_props1
 
 

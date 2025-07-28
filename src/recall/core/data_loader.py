@@ -187,6 +187,40 @@ def _save_by_row(pdf, table, cols, partition_col, dt, conn):
     # cursor.close()
     # return idx
 
+# def _save_by_row(pdf, table, cols, partition_col, dt, conn):
+#
+#     data = pdf[cols].values.tolist()
+#     tmpl = ', '.join( ['%s'] * len(cols) )
+#     insert_sql = f"""
+#     INSERT INTO {table} PARTITION ({partition_col}='{dt}')
+#     VALUES ({tmpl})
+#     """
+#
+#     # 批量插入
+#     with conn.cursor() as cursor:
+#         cursor.executemany(insert_sql, data)
+#
+#     conn.commit()
+
+def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000):
+
+    cursor = conn.cursor()
+    total = pdf.shape[0]
+    offset = 0
+    while offset <= total:
+        end = min(offset + batch_size, total)
+        data = pdf.iloc[offset:end][cols].values.tolist()
+        values = ', '.join([str(tuple(i)) for i in data])
+        insert_sql = f"""
+        INSERT INTO {table} PARTITION ({partition_col}='{dt}')
+        VALUES {values}
+        """
+        cursor.execute(insert_sql)
+        conn.commit()
+        offset += batch_size
+        print(f"insert size: [{offset}/{total}]")
+    print(f"insert done! total size: {total}")
+
 
 if __name__ == '__main__':
 
