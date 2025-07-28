@@ -11,7 +11,6 @@ from conf.system import PathConfig
 
 
 def _init_spark():
-    from pyspark.sql import SparkSession
     spark = (SparkSession.builder
              .master('local[*]')
              .config('spark.jars', ','.join(PathConfig.SPARK_UDF_JAR))
