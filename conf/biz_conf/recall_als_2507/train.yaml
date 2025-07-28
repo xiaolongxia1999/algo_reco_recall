@@ -6,6 +6,7 @@ data:
     click_ts_col: "click_timestamp"
     click_col: "is_click"
   interest_expr: " is_click=1 "   # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
+  sample_days: 1
 
 # ALS训练、评估配置
 als:

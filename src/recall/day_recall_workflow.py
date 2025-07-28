@@ -44,7 +44,6 @@ def _parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
     parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
-    parser.add_argument('--days', default=1, type=int, required=False, help='行为日志使用的天数, dt日期往前推days天')
     args = parser.parse_args()
     return args
 
@@ -108,7 +107,7 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
     return df_user_hist
 
 
-def run(iteration, dt, days):
+def run(iteration, dt):
     spark = _init_spark()
 
     # 读取配置
@@ -119,6 +118,7 @@ def run(iteration, dt, days):
     item_col = data_cfg.input_cols.item_col
     ts_col = data_cfg.input_cols.click_ts_col
     filter_expr = data_cfg.interest_expr
+    days = data_cfg.sample_days
 
     als_cfg = cfg.als
     rank = int(als_cfg.rank)
