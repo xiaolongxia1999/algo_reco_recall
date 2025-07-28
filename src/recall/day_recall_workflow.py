@@ -237,6 +237,8 @@ def run(iteration, dt):
 
     save(save_path, table)
 
+    conn.close()
+
 
     def remove_persist():
         # todo: 去除磁盘中的中间数据
@@ -465,6 +467,7 @@ def test_insert():
     table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
     save(save_path, table)
     log.logger.info('save table succeed!')
+    conn.close()
 
 
 def test_spark():
