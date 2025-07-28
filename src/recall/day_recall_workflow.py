@@ -418,7 +418,7 @@ def test_insert():
     def save(input_path, to):
         cols = cfg.save.output_cols
         partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols).limit(20000)
+        df = spark.read.parquet(input_path).select(cols) #.limit(20000)
 
         # spark.sql("SET hive.exec.dynamic.partition=true")
         # spark.sql("SET hive.exec.dynamic.partition.mode=nonstrict")
@@ -433,13 +433,13 @@ def test_insert():
         # INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
         # SELECT * FROM temp_view
         # """)
-        pdf = df.fillna('').toPandas().fillna('')
+        pdf = df.fillna('').toPandas()
         log.logger.info(f"load succeed, size: {pdf.shape[0]}")
 
         # 创建连接
 
         # data_loader._save_by_row(pdf, to, cols, partition_col, dt, conn)
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=1000)
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000)
         # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, engine=engine)
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
