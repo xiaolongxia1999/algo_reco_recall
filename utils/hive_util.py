@@ -96,10 +96,10 @@ def query_hive_slice(slice_info, sql, cols, orderby, hive_props):
 
 
 @timing
-def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False, schema=None):
+def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False, schema=None, logger=None):
     if not conn:
         conn, hive_props1 = get_connection()
-    print("hive connected!")
+    logger.info("hive connected!")
     cursor = conn.cursor()
     cursor.execute(sql)
     headers = [desc[0] for desc in cursor.description]
@@ -112,7 +112,7 @@ def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False
         results.append(row)
         idx += 1
         if idx % 10000 == 0:
-            print(f'fetched {idx} rows')
+            logger.info(f'fetched {idx} rows')
     cursor.close()
     if to_spark:
         if spark is None:

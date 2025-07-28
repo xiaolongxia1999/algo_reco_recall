@@ -228,7 +228,7 @@ def run(iteration, dt):
         partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols)
         pdf = df.toPandas()
-        na_counts = df.isna().sum()
+        na_counts = pdf.isna().sum()
         log.logger.info(f"na counts: {na_counts}")
         log.logger.info(f"finish collect data! start insert into `{to}` ")
         data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000, logger=log.logger)
