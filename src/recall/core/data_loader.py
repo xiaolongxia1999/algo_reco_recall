@@ -72,28 +72,6 @@ def _read_data_gen(user_num, item_num, rating_num, spark=None):
     return ratings_df
 
 
-# def _read_data_hive():
-#     # todo:pyspark和hive版本不兼容问题
-#     spark = _init_spark()
-#
-#     query = """ select * from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where dt='2025-07-16' limit 1 """
-#
-#     path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
-#     from utils import common_util
-#     cfg = common_util.read_yml_as_dict(path)['hive']
-#     jdbc_url, user, password =cfg['jdbc_url'], cfg['username'], cfg['password']
-#     df = spark.read \
-#             .format('jdbc') \
-#             .option("url", jdbc_url) \
-#             .option("driver", "org.apache.hive.jdbc.HiveDriver") \
-#             .option("query", query) \
-#             .option("user", user) \
-#             .option("password", password) \
-#             .load()
-#     # .option("dbtable", db_table) \
-#     df.show()
-
-
 def _read_data_hive(sql, partition_num = 64,spark=None):
     output_schema = "trace_id string, user_id bigint, post_id string, exposure_timestamp bigint, is_click int, click_timestamp bigint, is_praise int, is_comment int"
     partition_col = 'trace_id'
@@ -103,54 +81,6 @@ def _read_data_hive(sql, partition_num = 64,spark=None):
 
 def _read_data_hive_single(sql, spark=None):
     return hive_util.read_hive_single(sql, to_spark=True, spark=spark)
-
-
-# @timing
-# def _save(pdf, table, cols, partition_col, dt, engine, chunksize=1000):
-#     pdf.to_sql(table, engine, if_exists='append', method='multi', index=False, chunksize=chunksize)
-
-
-# @timing
-# def _save(pdf, table, cols, partition_col, dt, conn):
-#     import tempfile
-#
-#     # 步骤1: 创建临时CSV文件（不包含分区字段）
-#     with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
-#         # 只写入非分区字段
-#         pdf.to_csv(f, index=False, header=False)
-#         local_csv_path = 'file:' + f.name
-#
-#     cursor = conn.cursor()
-#     try:
-#         # 步骤3: 创建临时表（内部表）
-#         temp_table = "temp_table_" + pd.Timestamp.now().strftime('%Y%m%d%H%M%S')
-#
-#         # 步骤4: 直接从本地加载数据到临时表
-#         load_sql = f"""
-#         LOAD DATA LOCAL INPATH '{local_csv_path}'
-#         OVERWRITE INTO TABLE {table} PARTITION({partition_col}='{dt}')
-#         """
-#         cursor.execute(load_sql)
-#
-#         # 步骤5: 从临时表插入到分区表（动态分区）
-#         cursor.execute("SET hive.exec.dynamic.partition=true")
-#         cursor.execute("SET hive.exec.dynamic.partition.mode=nonstrict")
-#
-#         # insert_sql = f"""
-#         # INSERT OVERWRITE TABLE {table} PARTITION({partition_col}='{dt}')
-#         # SELECT * FROM {temp_table} t
-#         # """
-#         # cursor.execute(insert_sql)
-#
-#         conn.commit()
-#         print(f"insert overwrite table `{table}` done!")
-#
-#     finally:
-#         # 步骤6: 清理资源
-#         cursor.execute(f"DROP TABLE IF EXISTS {temp_table}")
-#         os.unlink(local_csv_path)  # 删除本地临时文件
-#         cursor.close()
-#         conn.close()
 
 
 @timing
@@ -176,40 +106,15 @@ def _save_by_row(pdf, table, cols, partition_col, dt, conn):
     finally:
         cursor.close()
 
-    # idx = 0
-    # for record in data:
-    #     cursor.execute(insert_sql, record)
-    #     idx += 1
-    #     if idx % 1000 == 0:
-    #         print(f"write {idx} rows")
-    # print(f"done! write total {idx} rows!")
-    # conn.commit()
-    # cursor.close()
-    # return idx
 
-# def _save_by_row(pdf, table, cols, partition_col, dt, conn):
-#
-#     data = pdf[cols].values.tolist()
-#     tmpl = ', '.join( ['%s'] * len(cols) )
-#     insert_sql = f"""
-#     INSERT INTO {table} PARTITION ({partition_col}='{dt}')
-#     VALUES ({tmpl})
-#     """
-#
-#     # 批量插入
-#     with conn.cursor() as cursor:
-#         cursor.executemany(insert_sql, data)
-#
-#     conn.commit()
-
-def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000):
+def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000, logger=None):
 
     cursor = conn.cursor()
     total = pdf.shape[0]
     offset = 0
-    while offset <= total:
-        end = min(offset + batch_size, total)
-        data = pdf.iloc[offset:end][cols].values.tolist()
+
+    @timing
+    def _insert_batch(data):
         values = ', '.join([str(tuple(i)) for i in data])
         insert_sql = f"""
         INSERT INTO {table} PARTITION ({partition_col}='{dt}')
@@ -217,9 +122,14 @@ def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000):
         """
         cursor.execute(insert_sql)
         conn.commit()
+
+    while offset <= total:
+        end = min(offset + batch_size, total)
+        batch = pdf.iloc[offset:end][cols].values.tolist()
+        _insert_batch(batch)
         offset += batch_size
-        print(f"insert size: [{offset}/{total}]")
-    print(f"insert done! total size: {total}")
+        logger.info(f"insert size: [{offset}/{total}]")
+    logger.info(f"insert done! total size: {total}")
 
 
 if __name__ == '__main__':

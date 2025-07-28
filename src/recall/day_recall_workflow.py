@@ -6,11 +6,11 @@
 """
 
 import json
+import argparse
 import os.path
 import os.path as osp
 
 import numpy as np
-import pandas as pd
 from pyspark.sql import functions as F
 
 import utils.common_util
@@ -24,14 +24,42 @@ from conf.system import PathConfig
 from recall.core import data_loader
 from recall.core import metric
 from utils import hive_util
+from utils import date_util
 from utils.time_util import timing
 from lib import log
+
+
+# def _parse_args():
+#     """解析输入参数"""
+#     parser = argparse.ArgumentParser()
+#     parser.add_argument('--iteration', type=str, required=True, help='迭代版本，示例: recall_als_2507')
+#     parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
+#     parser.add_argument('--days', type=int, required=True, help='行为日志使用的天数, dt日期往前推days天')
+#     args = parser.parse_args()
+#     return args
+
+
+def _parse_args():
+    """解析输入参数"""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
+    parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
+    parser.add_argument('--days', default=1, type=int, required=False, help='行为日志使用的天数, dt日期往前推days天')
+    args = parser.parse_args()
+    return args
+
+
+def _log_args():
+    """打印输入参数"""
+    log.logger.debug('===== input args =====')
+    for k, v in args.__dict__.items():
+        log.logger.info(f'{k}: {v}')
+    log.logger.info('')
 
 
 def build_data(spark, row_num, vec_dim, cols):
     id_col, vec_col = tuple(cols)
     arr = np.random.random(row_num * vec_dim).reshape((row_num, vec_dim)).tolist()
-
     ids = np.random.randint(0, row_num, row_num).astype(str).tolist()
     arr1 = list(zip(ids, arr))
     df = spark.sparkContext.parallelize(arr1).toDF(cols)
@@ -59,10 +87,6 @@ def merge_recall_routes(result_paths, cols, spark):
     return df_recall
 
 
-def _read_parquet_data(path, spark):
-    return spark.read.parquet(path)
-
-
 def _read_config(iteration):
     from utils import common_util
     cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
@@ -84,11 +108,7 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
     return df_user_hist
 
 
-def run():
-    # output_cols = ['dt', 'user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
-    iteration = 'recall_als_2507'
-    dt = '2025-07-20'
-
+def run(iteration, dt, days):
     spark = _init_spark()
 
     # 读取配置
@@ -129,21 +149,18 @@ def run():
     # 预定义列,中间数据流转用
     rating_col ='rating'
 
-    # todo: 换成jdbc读取
     spark = _init_spark()
     conn, _ = hive_util.get_connection()
     output_cols = cfg.save.output_cols
 
-    # input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
-    #                                        scale=False)
-
-    start, end = '2025-07-18', '2025-07-20'
+    start = date_util.date_minus(dt, days, fmt='%Y-%m-%d')
+    end = date_util.date_minus(dt, 1, fmt='%Y-%m-%d')   # 执行任务日期的前一天
+    log.logger.info(f"sample source date range: start {start}, end {end}")
     sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
 
     log.logger.info("start load data...")
-    # input_df = data_loader._read_data_hive(sql, partition_num=64, spark=spark)
     input_df = data_loader._read_data_hive_single(sql, spark=spark)
-    input_df = input_df.cache()
+    # input_df = input_df.cache()
 
     if filter_expr:
         input_df = input_df.where(filter_expr)
@@ -211,9 +228,11 @@ def run():
         partition_col = cfg.save.partition_col
         df = spark.read.parquet(input_path).select(cols)
         pdf = df.toPandas()
+        na_counts = df.isna().sum()
+        log.logger.info(f"na counts: {na_counts}")
         log.logger.info(f"finish collect data! start insert into `{to}` ")
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn)
-        # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, conn=conn)
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000, logger=log.logger)
+
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
     save(save_path, table)
@@ -437,9 +456,8 @@ def test_insert():
         log.logger.info(f"load succeed, size: {pdf.shape[0]}")
 
         # 创建连接
-
         # data_loader._save_by_row(pdf, to, cols, partition_col, dt, conn)
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000)
+        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=10000, logger=log.logger)
         # data_loader._save(pdf, table=to, cols=cols, partition_col=partition_col, dt=dt, engine=engine)
         log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
@@ -460,51 +478,54 @@ def test_spark():
     to = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
     partition_col = 'dt'
     cols = ['user_id', 'post_list', 'recall_partition', 'create_time', 'update_time']
-    df = spark.read.parquet(input_path).select(cols).limit(150)
+    # df = spark.read.parquet(input_path).select(cols).limit(150)
 
-    jdbc_url = "jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000/?auth=LDAP"
+    jdbc_url = "jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000/?auth=LDAP;hive.server2.protocol.version=v6"
     properties = {
         "user": "backend_prod_ai",
         "password": "Vrckhs_I2eW8__qa",
         "driver": "org.apache.hive.jdbc.HiveDriver"  # 必须准确
     }
 
-    # df = spark.read \
-    #     .jdbc(url=jdbc_url,
-    #           table="(SELECT * from ai_muslim.ai_muslim_algo_rec_recall_post_list limit 1 ) tmp",  # 简单测试查询
-    #           properties=properties)
+    df = spark.read \
+        .jdbc(url=jdbc_url,
+              table="(SELECT * from ai_muslim.ai_muslim_algo_rec_recall_post_list limit 1 ) tmp",  # 简单测试查询
+              properties=properties)
 
-    df.write.jdbc(jdbc_url, table=to, mode='append', properties=properties)
-
-    df.write \
-        .format("jdbc") \
-        .option("url", jdbc_url) \
-        .option("dbtable", to) \
-        .option("user", properties["user"]) \
-        .option("password", properties["password"]) \
-        .mode("append") \
-        .save()
-
-    df.write.jdbc(table=to, mode="append")
-
-    df.createOrReplaceTempView("temp_view")
-    spark.sql(f"""
-    INSERT OVERWRITE TABLE {to}  PARTITION({partition_col}='{dt}')
-    SELECT * FROM temp_view
-    """)
-
-    df.createOrReplaceTempView("temp_view")
-    spark.sql(f"""
-    INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
-    SELECT * FROM temp_view
-    """)
+    # df.write.jdbc(jdbc_url, table=to, mode='append', properties=properties)
+    #
+    # df.write \
+    #     .format("jdbc") \
+    #     .option("url", jdbc_url) \
+    #     .option("dbtable", to) \
+    #     .option("user", properties["user"]) \
+    #     .option("password", properties["password"]) \
+    #     .mode("append") \
+    #     .save()
+    #
+    # df.write.jdbc(table=to, mode="append")
+    #
+    # df.createOrReplaceTempView("temp_view")
+    # spark.sql(f"""
+    # INSERT OVERWRITE TABLE {to}  PARTITION({partition_col}='{dt}')
+    # SELECT * FROM temp_view
+    # """)
+    #
+    # df.createOrReplaceTempView("temp_view")
+    # spark.sql(f"""
+    # INSERT OVERWRITE TABLE jdbc.`{jdbc_url}`.{to}  PARTITION({partition_col}='{dt}')
+    # SELECT * FROM temp_view
+    # """)
 
 if __name__ == '__main__':
 
     log.init_logger('spark')
 
+    args = _parse_args()
+    _log_args()
+
     # 召回pipeline
-    # run()
+    run(args.iteration, args.dt, args.days)
 
     # restore()
 
@@ -513,7 +534,9 @@ if __name__ == '__main__':
 
     # test_hive_conn()
 
-    test_insert()
+    # test_insert()
+
+    # test_spark()
 
     """
     300万id, 10维向量, 耗时19min43s
