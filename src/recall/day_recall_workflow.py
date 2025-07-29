@@ -45,6 +45,8 @@ def _parse_args():
     parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
     parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
     parser.add_argument('--restore', action='store_true', required=False, help='任务执行日期')
+    parser.add_argument('--eval', action='store_true', required=False, help='是否评估')
+    parser.add_argument('--save', action='store_true', required=False, help='是否保存')
 
     args = parser.parse_args()
     return args
@@ -85,7 +87,9 @@ def merge_recall_routes(result_paths, cols, spark):
     df_recall = df_recall_list[0]
     for df in df_recall_list[1:]:
         df_recall = df_recall.union(df)
-    return df_recall
+    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    df_recall.write.mode('overwrite').parquet(save_path)
+    return save_path
 
 
 def _read_config(iteration):
@@ -109,6 +113,7 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
     return df_user_hist
 
 
+@timing
 def run(iteration, dt):
     spark = _init_spark()
 
@@ -196,50 +201,17 @@ def run(iteration, dt):
                         item_id_col=item_col, output_col='post_list', limit=n2v_cfg.limit, ann_search_path=i_similar_n2v_path,
                         recall_partition=n2v_route, recent_n=n2v_recent_n)
 
-
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
-    df_merge = merge_recall_routes(df_recall_result_paths, output_cols, spark)
+    save_path = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
-    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    df_merge.write.mode('overwrite').parquet(save_path)
+    if args.eval:
+        log.logger.info('start evaluate data...')
+        evaluate(df_behavior, user_col, df_recall_result_paths)
 
-    def evaluate():
-        df_hist_seq = df_behavior.select(user_col, 'item_list')
-        @F.udf(returnType='array<string>')
-        def get_array(c):
-            if not c:
-                return []
-            try:
-                dic = json.loads(c)
-                return [k for k,v in sorted(dic.items(), key=lambda x: x[1], reverse=True)]
-            except:
-                return []
-
-        for path in df_recall_result_paths:
-            recall_name = os.path.basename(path)
-            df = spark.read.parquet(path).withColumn('recall_list', get_array('post_list'))
-            joined = df_hist_seq.join(df, on=user_col, how='left')
-            pdf_summary = metric.summary(joined, truth_col='item_list', prediction_col='recall_list', ndcg_k=None, top_ks=[10, 50, 100])
-            log.logger.info(f"recall partition metrics, [{recall_name}]: ")
-            log.logger.info(pdf_summary)
-
-    evaluate()
-
-    @timing
-    def save(input_path, to):
-        cols = cfg.save.output_cols
-        partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols)
-        pdf = df.toPandas()
-        na_counts = pdf.isna().sum()
-        log.logger.info(f"na counts: {na_counts}")
-        log.logger.info(f"finish collect data! start insert into `{to}` ")
-        conn, _ = hive_util.get_connection()
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
-        conn.close()
-        log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
-
-    save(save_path, table)
+    if args.save:
+        log.logger.info("start save data!")
+        save(save_path, table, cfg, dt, spark)
+        log.logger.info("save data done!")
 
 
     def remove_persist():
@@ -249,6 +221,43 @@ def run(iteration, dt):
 
     # # todo: 写入逻辑
     # _save(df_merge, output_cols, table, mode='overwrite')
+
+
+def evaluate(df_behavior, user_col, df_recall_result_paths):
+    df_hist_seq = df_behavior.select(user_col, 'item_list')
+
+    @F.udf(returnType='array<string>')
+    def get_array(c):
+        if not c:
+            return []
+        try:
+            dic = json.loads(c)
+            return [k for k,v in sorted(dic.items(), key=lambda x: x[1], reverse=True)]
+        except:
+            return []
+
+    for path in df_recall_result_paths:
+        recall_name = os.path.basename(path)
+        df = df_behavior.sparkSession.read.parquet(path).withColumn('recall_list', get_array('post_list'))
+        joined = df_hist_seq.join(df, on=user_col, how='left')
+        pdf_summary = metric.summary(joined, truth_col='item_list', prediction_col='recall_list', ndcg_k=None, top_ks=[10, 50, 100])
+        log.logger.info(f"recall partition metrics, [{recall_name}]: ")
+        log.logger.info(pdf_summary)
+
+
+@timing
+def save(input_path, to, cfg, dt, spark=None):
+    cols = cfg.save.output_cols
+    partition_col = cfg.save.partition_col
+    df = spark.read.parquet(input_path).select(cols)
+    pdf = df.toPandas()
+    na_counts = pdf.isna().sum()
+    log.logger.info(f"na counts: {na_counts}")
+    log.logger.info(f"finish collect data! start insert into `{to}` ")
+    conn, _ = hive_util.get_connection()
+    data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
+    conn.close()
+    log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
 
 def restore(iteration, dt):
