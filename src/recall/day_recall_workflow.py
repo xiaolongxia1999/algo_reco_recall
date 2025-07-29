@@ -426,14 +426,12 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # # # 召回pipeline
-    # if args.restore:
-    #     log.logger.info("restore data start...")
-    #     restore(args.iteration, args.dt)
-    # else:
-    #     run(args.iteration, args.dt)
-
-    run_eval(args.iteration, args.dt)
+    # # 召回pipeline
+    if args.restore:
+        log.logger.info("restore data start...")
+        restore(args.iteration, args.dt)
+    else:
+        run(args.iteration, args.dt)
 
     """
     300万id, 10维向量, 耗时19min43s
