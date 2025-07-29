@@ -115,7 +115,6 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
 
 @timing
 def run(iteration, dt):
-    spark = _init_spark()
 
     # 读取配置
     cfg = _read_config(iteration)
@@ -219,10 +218,8 @@ def run(iteration, dt):
         import shutil
         pass
 
-    # # todo: 写入逻辑
-    # _save(df_merge, output_cols, table, mode='overwrite')
 
-
+@timing
 def evaluate(df_behavior, user_col, df_recall_result_paths):
     df_hist_seq = df_behavior.select(user_col, 'item_list')
 
@@ -297,70 +294,129 @@ def restore(iteration, dt):
 
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     table = cfg.save.table
-
-    @timing
-    def save(input_path, to):
-        cols = cfg.save.output_cols
-        partition_col = cfg.save.partition_col
-        df = spark.read.parquet(input_path).select(cols)
-        pdf = df.toPandas()
-        na_counts = pdf.isna().sum()
-        log.logger.info(f"na counts: {na_counts}, data count: {pdf.shape[0]}")
-        log.logger.info(f"finish collect data! start insert into `{to}` ")
-        conn, _ = hive_util.get_connection()
-        data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
-        conn.close()
-        log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
-
-    save(save_path, table)
+    save(save_path, table, cfg, dt, spark=spark)
 
 
-def evaluate():
+# def evaluate():
+#
+#     iteration = 'recall_als_2507'
+#     rating_col = 'rating'
+#     truth_col = 'item_list'
+#     prediction_col = 'post_list'
+#
+#     cfg = _read_config(iteration)
+#
+#     data_cfg = cfg.data
+#     user_col = data_cfg.input_cols.user_col
+#     item_col = data_cfg.input_cols.item_col
+#     ts_col = data_cfg.input_cols.click_ts_col
+#
+#     als_cfg = cfg.als
+#     weights = als_cfg.weights
+#     filter_expr = data_cfg.interest_expr
+#
+#     spark = _init_spark()
+#     input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
+#                                            scale=False)
+#
+#     df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
+#
+#     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+#     df_behavior = df_behavior.withColumn(user_col, F.col(user_col).cast('string'))
+#
+#     ucf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf')
+#     icf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf')
+#     n2v_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec')
+#
+#     paths = [ucf_save_path, icf_save_path, n2v_save_path]
+#
+#     @F.udf(returnType='array<string>')
+#     def prediction(s):
+#         dic = json.loads(s)
+#         return list(dic.keys())
+#
+#     for path in paths:
+#         route = os.path.basename(path)
+#         df = spark.read.parquet(path).select(user_col, prediction_col)
+#         df = df.withColumn(prediction_col, prediction(prediction_col))
+#         joined = df_behavior.join(df, on=user_col, how='inner').select(df_behavior[user_col], truth_col, prediction_col)
+#
+#         _summary = metric.summary(joined, truth_col=truth_col, prediction_col=prediction_col)
+#         log.logger.info(f"route [{route}] summary:\n{_summary}")
 
-    iteration = 'recall_als_2507'
-    rating_col = 'rating'
-    truth_col = 'item_list'
-    prediction_col = 'post_list'
 
+def run_eval(iteration, dt):
+
+    # 读取配置
     cfg = _read_config(iteration)
 
     data_cfg = cfg.data
     user_col = data_cfg.input_cols.user_col
     item_col = data_cfg.input_cols.item_col
     ts_col = data_cfg.input_cols.click_ts_col
+    filter_expr = data_cfg.interest_expr
+    days = data_cfg.sample_days
 
     als_cfg = cfg.als
+    rank = int(als_cfg.rank)
+    max_iter = int(als_cfg.max_iter)
     weights = als_cfg.weights
-    filter_expr = data_cfg.interest_expr
+    reg_param = float(als_cfg.reg_param)
+    test_ratio = float(als_cfg.test_ratio)
+    cold_start_strategy = als_cfg.cold_start_strategy
+
+    n2v_params = cfg.node2vec
+
+    ucf_cfg = cfg.route.ucf
+    ucf_topn = ucf_cfg.ann_search.top_n
+    ucf_route = ucf_cfg.name
+
+    icf_cfg = cfg.route.icf
+    icf_topn = icf_cfg.ann_search.top_n
+    icf_route = icf_cfg.name
+    icf_recent_n = icf_cfg.recent_n
+
+    n2v_cfg = cfg.route.node2vec
+    n2v_topn = n2v_cfg.ann_search.top_n
+    n2v_route = n2v_cfg.name
+    n2v_recent_n = n2v_cfg.recent_n
+
+    table = cfg.save.table
+
+    # 预定义列,中间数据流转用
+    rating_col ='rating'
 
     spark = _init_spark()
-    input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
-                                           scale=False)
+    output_cols = cfg.save.output_cols
 
-    df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
+    start = date_util.date_minus(dt, days, fmt='%Y-%m-%d')
+    end = date_util.date_minus(dt, 1, fmt='%Y-%m-%d')   # 执行任务日期的前一天
+    log.logger.info(f"sample source date range: start {start}, end {end}")
+    sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+    schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
+    log.logger.info("start load data...")
+    conn, _ = hive_util.get_connection()
+    input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
+    conn.close()
+    # input_df = input_df.cache()
+
+    if filter_expr:
+        input_df = input_df.where(filter_expr)
+    log.logger.info(f"input data count: {input_df.count()}")
+
+    df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
 
     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-    df_behavior = df_behavior.withColumn(user_col, F.col(user_col).cast('string'))
+
 
     ucf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf')
     icf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf')
     n2v_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec')
 
-    paths = [ucf_save_path, icf_save_path, n2v_save_path]
-
-    @F.udf(returnType='array<string>')
-    def prediction(s):
-        dic = json.loads(s)
-        return list(dic.keys())
-
-    for path in paths:
-        route = os.path.basename(path)
-        df = spark.read.parquet(path).select(user_col, prediction_col)
-        df = df.withColumn(prediction_col, prediction(prediction_col))
-        joined = df_behavior.join(df, on=user_col, how='inner').select(df_behavior[user_col], truth_col, prediction_col)
-
-        _summary = metric.summary(joined, truth_col=truth_col, prediction_col=prediction_col)
-        log.logger.info(f"route [{route}] summary:\n{_summary}")
+    log.logger.info(f"start evaluate data...")
+    df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
+    evaluate(df_behavior, user_col, df_recall_result_paths)
+    log.logger.info(f"finish evaluate data!")
 
 
 if __name__ == '__main__':
@@ -370,12 +426,14 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # # 召回pipeline
-    if args.restore:
-        log.logger.info("restore data start...")
-        restore(args.iteration, args.dt)
-    else:
-        run(args.iteration, args.dt)
+    # # # 召回pipeline
+    # if args.restore:
+    #     log.logger.info("restore data start...")
+    #     restore(args.iteration, args.dt)
+    # else:
+    #     run(args.iteration, args.dt)
+
+    run_eval(args.iteration, args.dt)
 
     """
     300万id, 10维向量, 耗时19min43s
