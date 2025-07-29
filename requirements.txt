@@ -18,5 +18,3 @@ pyhive==0.7.0
 thrift==0.22.0
 thrift_sasl==0.4.3
 sqlalchemy==2.0.41
-impyla==0.21.0
-
