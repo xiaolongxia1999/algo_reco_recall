@@ -44,6 +44,7 @@ def _parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
     parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
+    parser.add_argument('--reload_datasource', action='store_true', required=False, help='是否重载数据')
     parser.add_argument('--restore', action='store_true', required=False, help='任务执行日期')
     parser.add_argument('--eval', action='store_true', required=False, help='是否评估')
     parser.add_argument('--save', action='store_true', required=False, help='是否保存')
@@ -174,8 +175,23 @@ def run(iteration, dt):
     log.logger.info(f"input data count: {input_df.count()}")
 
     df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
-
     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+
+    def _save_middle(df_ratings, df_behavior):
+        rate_path = osp.join(PathConfig.DATA_DIR, 'middle','ratings')
+        beh_path = osp.join(PathConfig.DATA_DIR, 'middle', 'behavior')
+        if args.reload_datasource:
+            os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle'), exist_ok=True)
+            df_ratings = spark.read.parquet(rate_path)
+            df_behavior = spark.read.parquet(beh_path)
+            log.logger.info("reload datasource done!")
+        else:
+            df_ratings.write.mode('overwrite').parquet(rate_path)
+            df_behavior.write.mode('overwrite').parquet(beh_path)
+            log.logger.info("save datasource done!")
+        return df_ratings, df_behavior
+    df_ratings, df_behavior = _save_middle(df_ratings, df_behavior)
+
 
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
                             test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
