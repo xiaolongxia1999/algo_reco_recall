@@ -64,10 +64,11 @@ def summary(df, truth_col, prediction_col, ndcg_k=None, top_ks=[10, 50, 100]):
     # 计算hit@k、recall@k
     names = []
     for k in top_ks:
+        kname = '0'*(3 - len(str(k))) + str(k)
         recall_col = f'recall_{k}_items'
         hit_recall_k = f'hits_recall_{k}'
-        recall_k = f'recall_{k}'
-        hit_rate_k = f'hit_rate_{k}'
+        recall_k = f'recall_{kname}'
+        hit_rate_k = f'hit_rate_{kname}'
         df = df.withColumn(recall_col, array_trunc(F.col(prediction_col), F.lit(k)))\
             .withColumn(hit_recall_k, F.expr(f"size(array_intersect( {recall_col}, {truth_col}))")) \
             .withColumn(recall_k, F.col(hit_recall_k) / F.size(truth_col)) \

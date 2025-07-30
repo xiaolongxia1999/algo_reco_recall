@@ -11,6 +11,7 @@ import os.path
 import os.path as osp
 
 import numpy as np
+import pandas as pd
 from pyspark.sql import functions as F
 
 import utils.common_util
@@ -221,7 +222,7 @@ def run(iteration, dt):
 
     if args.eval:
         log.logger.info('start evaluate data...')
-        evaluate(df_behavior, user_col, df_recall_result_paths)
+        evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
 
     if args.save:
         log.logger.info("start save data!")
@@ -236,7 +237,7 @@ def run(iteration, dt):
 
 
 @timing
-def evaluate(df_behavior, user_col, df_recall_result_paths):
+def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
     df_hist_seq = df_behavior.select(user_col, 'item_list')
 
     @F.udf(returnType='array<string>')
@@ -249,13 +250,27 @@ def evaluate(df_behavior, user_col, df_recall_result_paths):
         except:
             return []
 
+    summaries = []
+    routes = {}
     for path in df_recall_result_paths:
         recall_name = os.path.basename(path)
         df = df_behavior.sparkSession.read.parquet(path).withColumn('recall_list', get_array('post_list'))
         joined = df_hist_seq.join(df, on=user_col, how='left')
         pdf_summary = metric.summary(joined, truth_col='item_list', prediction_col='recall_list', ndcg_k=None, top_ks=[10, 50, 100])
+        pdf_summary['route'] = recall_name
+        routes[recall_name] = pdf_summary
+        summaries.append(pdf_summary)
+        # log.logger.info(f"recall partition metrics, [{recall_name}]: ")
+        # log.logger.info(pdf_summary)
+
+    for recall_name in routes:
         log.logger.info(f"recall partition metrics, [{recall_name}]: ")
-        log.logger.info(pdf_summary)
+        log.logger.info(routes[recall_name])
+
+    summary_all = pd.concat(summaries, axis=0)
+    summary_all['name'] = summary_all.index
+    path = osp.join(PathConfig.DATA_DIR, 'middle', 'metric', f'{iteration}.xlsx')
+    summary_all[['name', 'metric(%)']].to_excel(path, index=False)
 
 
 @timing
