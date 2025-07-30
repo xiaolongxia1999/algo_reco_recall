@@ -271,7 +271,7 @@ def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
     os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle', 'metric'), exist_ok=True)
     path = osp.join(PathConfig.DATA_DIR, 'middle', 'metric', f'{iteration}.xlsx')
     summary_all.to_excel(path, index=False)
-    log.logger.info(f"save metrics done!")
+    log.logger.info(f"save metrics done! at: {path}")
 
 
 @timing
