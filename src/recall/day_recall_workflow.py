@@ -175,23 +175,29 @@ def run(iteration, dt):
         input_df = input_df.where(filter_expr)
     log.logger.info(f"input data count: {input_df.count()}")
 
-    df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
-    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+    # df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
+    # df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
-    def _save_middle(df_ratings, df_behavior):
+    def _save_middle():
         rate_path = osp.join(PathConfig.DATA_DIR, 'middle','ratings')
         beh_path = osp.join(PathConfig.DATA_DIR, 'middle', 'behavior')
         if args.reload_datasource:
+            log.logger.info("start reload datasource...")
             os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle'), exist_ok=True)
             df_ratings = spark.read.parquet(rate_path)
             df_behavior = spark.read.parquet(beh_path)
             log.logger.info("reload datasource done!")
         else:
+            log.logger.info("start load datasource...")
+
+            df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
+            df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+
             df_ratings.write.mode('overwrite').parquet(rate_path)
             df_behavior.write.mode('overwrite').parquet(beh_path)
             log.logger.info("save datasource done!")
         return df_ratings, df_behavior
-    df_ratings, df_behavior = _save_middle(df_ratings, df_behavior)
+    df_ratings, df_behavior = _save_middle()
 
 
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
