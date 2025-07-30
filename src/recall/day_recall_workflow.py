@@ -163,18 +163,20 @@ def run(iteration, dt):
     start = date_util.date_minus(dt, days, fmt='%Y-%m-%d')
     end = date_util.date_minus(dt, 1, fmt='%Y-%m-%d')   # 执行任务日期的前一天
     log.logger.info(f"sample source date range: start {start}, end {end}")
-    sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
-    schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
-    log.logger.info("start load data...")
-    conn, _ = hive_util.get_connection()
-    input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
-    conn.close()
-    # input_df = input_df.cache()
 
-    if filter_expr:
-        input_df = input_df.where(filter_expr)
-    log.logger.info(f"input data count: {input_df.count()}")
+    def load_data():
+        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+        schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
+        log.logger.info("start load data...")
+        conn, _ = hive_util.get_connection()
+        input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
+        conn.close()
+        if filter_expr:
+            input_df = input_df.where(filter_expr)
+        log.logger.info(f"input data count: {input_df.count()}")
+        return input_df
 
+    # input_df = load_data()
     # df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
     # df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
@@ -183,12 +185,16 @@ def run(iteration, dt):
         beh_path = osp.join(PathConfig.DATA_DIR, 'middle', 'behavior')
         if args.reload_datasource:
             log.logger.info("start reload datasource...")
+
             os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle'), exist_ok=True)
             df_ratings = spark.read.parquet(rate_path)
             df_behavior = spark.read.parquet(beh_path)
+
             log.logger.info("reload datasource done!")
         else:
             log.logger.info("start load datasource...")
+
+            input_df = load_data()
             df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
             df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
