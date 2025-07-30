@@ -189,7 +189,6 @@ def run(iteration, dt):
             log.logger.info("reload datasource done!")
         else:
             log.logger.info("start load datasource...")
-
             df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
             df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
