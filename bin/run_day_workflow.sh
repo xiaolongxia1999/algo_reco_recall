@@ -24,6 +24,7 @@ PYTHONPATH=.:./src nohup python src/recall/day_recall_workflow.py \
 
 ## crontab -e
 ## 集群是utc0时区,需要写个告警,校验下数据量对不对。用户行为日志(庆明)在北京时间13:00前跑完。即utc0的早上5点。
+## 1.召回任务
 #LOG_DIR=/data/chengliang/muslim_reco_recall/log/daily
 #DT=$(date +"%Y-%m-%d")
-#0 5 * * * nohup bash bin/run_day_workflow.sh >> ${LOG_DIR}/${DT}.log
+#0 5 * * * nohup bash bin/run_day_workflow.sh --iteration "recall_als_2507" >> ${LOG_DIR}/${DT}.log &
