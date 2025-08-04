@@ -30,28 +30,26 @@ from utils.time_util import timing
 from lib import log
 
 
-# def _parse_args():
-#     """解析输入参数"""
-#     parser = argparse.ArgumentParser()
-#     parser.add_argument('--iteration', type=str, required=True, help='迭代版本，示例: recall_als_2507')
-#     parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
-#     parser.add_argument('--days', type=int, required=True, help='行为日志使用的天数, dt日期往前推days天')
-#     args = parser.parse_args()
-#     return args
-
-
 def _parse_args():
     """解析输入参数"""
     parser = argparse.ArgumentParser()
-    parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
-    parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
-    parser.add_argument('--reload_datasource', action='store_true', required=False, help='是否重载数据')
-    parser.add_argument('--restore', action='store_true', required=False, help='任务执行日期')
-    parser.add_argument('--eval', action='store_true', required=False, help='是否评估')
-    parser.add_argument('--save', action='store_true', required=False, help='是否保存')
+    parser.add_argument('--iteration',type=str, required=True, help='迭代版本，示例: recall_als_2507')
+    parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
+    parser.add_argument('--reload_datasource', action='store_true', help='是否重载数据')
 
     args = parser.parse_args()
     return args
+
+
+# def _parse_args():
+#     """解析输入参数"""
+#     parser = argparse.ArgumentParser()
+#     parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
+#     parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
+#     parser.add_argument('--reload_datasource', action='store_true', required=False, help='是否重载数据')
+#
+#     args = parser.parse_args()
+#     return args
 
 
 def _log_args():
@@ -176,33 +174,33 @@ def run(iteration, dt):
         log.logger.info(f"input data count: {input_df.count()}")
         return input_df
 
-    # input_df = load_data()
-    # df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
-    # df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+    input_df = load_data()
+    df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
+    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
-    def _save_middle():
-        rate_path = osp.join(PathConfig.DATA_DIR, 'middle','ratings')
-        beh_path = osp.join(PathConfig.DATA_DIR, 'middle', 'behavior')
-        if args.reload_datasource:
-            log.logger.info("start reload datasource...")
-
-            os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle'), exist_ok=True)
-            df_ratings = spark.read.parquet(rate_path)
-            df_behavior = spark.read.parquet(beh_path)
-
-            log.logger.info("reload datasource done!")
-        else:
-            log.logger.info("start load datasource...")
-
-            input_df = load_data()
-            df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
-            df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-
-            df_ratings.write.mode('overwrite').parquet(rate_path)
-            df_behavior.write.mode('overwrite').parquet(beh_path)
-            log.logger.info("save datasource done!")
-        return df_ratings, df_behavior
-    df_ratings, df_behavior = _save_middle()
+    # def _save_middle():
+    #     rate_path = osp.join(PathConfig.DATA_DIR, 'middle','ratings')
+    #     beh_path = osp.join(PathConfig.DATA_DIR, 'middle', 'behavior')
+    #     if args.reload_datasource:
+    #         log.logger.info("start reload datasource...")
+    #
+    #         os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle'), exist_ok=True)
+    #         df_ratings = spark.read.parquet(rate_path)
+    #         df_behavior = spark.read.parquet(beh_path)
+    #
+    #         log.logger.info("reload datasource done!")
+    #     else:
+    #         log.logger.info("start load datasource...")
+    #
+    #         input_df = load_data()
+    #         df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
+    #         df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+    #
+    #         df_ratings.write.mode('overwrite').parquet(rate_path)
+    #         df_behavior.write.mode('overwrite').parquet(beh_path)
+    #         log.logger.info("save datasource done!")
+    #     return df_ratings, df_behavior
+    # df_ratings, df_behavior = _save_middle()
 
 
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
@@ -231,20 +229,20 @@ def run(iteration, dt):
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
     save_path = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
-    if args.eval:
-        log.logger.info('start evaluate data...')
-        evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
+    log.logger.info('start evaluate data...')
+    evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
 
-    if args.save:
-        log.logger.info("start save data!")
-        save(save_path, table, cfg, dt, spark)
-        log.logger.info("save data done!")
+    log.logger.info("start save data!")
+    save(save_path, table, cfg, dt, spark)
+    log.logger.info("save data done!")
 
 
     def remove_persist():
         # todo: 去除磁盘中的中间数据
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
+        log.logger.info('remove directory done!')
+    remove_persist()
 
 
 @timing
@@ -340,54 +338,6 @@ def restore(iteration, dt):
     save(save_path, table, cfg, dt, spark=spark)
 
 
-# def evaluate():
-#
-#     iteration = 'recall_als_2507'
-#     rating_col = 'rating'
-#     truth_col = 'item_list'
-#     prediction_col = 'post_list'
-#
-#     cfg = _read_config(iteration)
-#
-#     data_cfg = cfg.data
-#     user_col = data_cfg.input_cols.user_col
-#     item_col = data_cfg.input_cols.item_col
-#     ts_col = data_cfg.input_cols.click_ts_col
-#
-#     als_cfg = cfg.als
-#     weights = als_cfg.weights
-#     filter_expr = data_cfg.interest_expr
-#
-#     spark = _init_spark()
-#     input_df = data_loader._read_data_test(cols=[user_col, item_col, 'is_exposure', 'exposure_timestamp', 'is_click', 'click_timestamp', 'is_praise', 'is_comment'], spark=spark,
-#                                            scale=False)
-#
-#     df_ratings = build_rating(input_df, weights, output_col=rating_col, filter_expr=filter_expr)
-#
-#     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-#     df_behavior = df_behavior.withColumn(user_col, F.col(user_col).cast('string'))
-#
-#     ucf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf')
-#     icf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf')
-#     n2v_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec')
-#
-#     paths = [ucf_save_path, icf_save_path, n2v_save_path]
-#
-#     @F.udf(returnType='array<string>')
-#     def prediction(s):
-#         dic = json.loads(s)
-#         return list(dic.keys())
-#
-#     for path in paths:
-#         route = os.path.basename(path)
-#         df = spark.read.parquet(path).select(user_col, prediction_col)
-#         df = df.withColumn(prediction_col, prediction(prediction_col))
-#         joined = df_behavior.join(df, on=user_col, how='inner').select(df_behavior[user_col], truth_col, prediction_col)
-#
-#         _summary = metric.summary(joined, truth_col=truth_col, prediction_col=prediction_col)
-#         log.logger.info(f"route [{route}] summary:\n{_summary}")
-
-
 def run_eval(iteration, dt):
 
     # 读取配置
@@ -470,11 +420,7 @@ if __name__ == '__main__':
     _log_args()
 
     # # 召回pipeline
-    if args.restore:
-        log.logger.info("restore data start...")
-        restore(args.iteration, args.dt)
-    else:
-        run(args.iteration, args.dt)
+    run(args.iteration, args.dt)
 
     """
     300万id, 10维向量, 耗时19min43s
