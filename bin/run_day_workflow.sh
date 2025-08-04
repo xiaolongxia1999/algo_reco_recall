@@ -1,5 +1,5 @@
+export JAVA_HOME=/usr/java/jdk1.8.0_181-cloudera
 HOME=/data/chengliang
-JAVA_HOME=/usr/java/jdk1.8.0_181-cloudera
 
 ROOT_DIR=${HOME}/muslim_reco_recall
 cd $ROOT_DIR
