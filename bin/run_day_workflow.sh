@@ -20,7 +20,7 @@ echo """
 PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src nohup ${HOME}/miniconda3/envs/muslim_recall/bin/python3 src/recall/day_recall_workflow.py \
 --iteration ${iteration} \
 --dt ${dt} \
->> $ROOT_DIR/log/train_${dt}.log
+>> $ROOT_DIR/log/daily/train_${dt}.log
 
 ## crontab -e
 ## 集群是utc0时区,需要写个告警,校验下数据量对不对。用户行为日志(庆明)在北京时间13:00前跑完。即utc0的早上5点。
