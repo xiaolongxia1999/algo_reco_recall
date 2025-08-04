@@ -1,4 +1,4 @@
-CREATE table tmp.dwd_muslim_user_post_behavior_for_algo_incr (
+CREATE table ai_muslim.ai_muslim_user_post_behavior_for_algo_incr (
   trace_id STRING COMMENT 'trace_id',
   session_id STRING COMMENT '触发一次推荐接口的请求id',
   scene STRING COMMENT '场景（推荐、搜索）。reco:推荐，search:搜索',

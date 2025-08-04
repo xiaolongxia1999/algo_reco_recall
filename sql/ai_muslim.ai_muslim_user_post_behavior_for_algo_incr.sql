@@ -1,5 +1,5 @@
 -- todo: comment，自己发评论算，在别人底下发不算，需剔除
-insert overwrite table dwd_muslim.dwd_muslim_user_post_behavior_for_algo_incr partition(dt='2025-07-01')
+insert overwrite table ai_muslim.ai_muslim_user_post_behavior_for_algo_incr partition(dt='2025-07-01')
 select
 trace_id,
 session_id,
