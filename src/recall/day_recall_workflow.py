@@ -14,7 +14,6 @@ import numpy as np
 import pandas as pd
 from pyspark.sql import functions as F
 
-import utils.common_util
 from spark_util import _init_spark
 from recall.core.als import get_user_item_embedding, build_rating
 from recall.core.ann_search import distribute_ann_search_faiss
@@ -39,17 +38,6 @@ def _parse_args():
 
     args = parser.parse_args()
     return args
-
-
-# def _parse_args():
-#     """解析输入参数"""
-#     parser = argparse.ArgumentParser()
-#     parser.add_argument('--iteration', default='recall_als_2507',type=str, required=False, help='迭代版本，示例: recall_als_2507')
-#     parser.add_argument('--dt', default='2025-07-18', type=str, required=False, help='任务执行日期')
-#     parser.add_argument('--reload_datasource', action='store_true', required=False, help='是否重载数据')
-#
-#     args = parser.parse_args()
-#     return args
 
 
 def _log_args():
@@ -100,7 +88,6 @@ def _read_config(iteration):
 
 
 def get_user_history(df, id_col, item_col, rating_col, time_col):
-    # todo: 填充时注意，agg_cols都是填充完的，否则collect_list会打乱顺序
     df = df.fillna('-', subset=[time_col])
 
     agg_exprs = []
@@ -178,31 +165,6 @@ def run(iteration, dt):
     df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
 
-    # def _save_middle():
-    #     rate_path = osp.join(PathConfig.DATA_DIR, 'middle','ratings')
-    #     beh_path = osp.join(PathConfig.DATA_DIR, 'middle', 'behavior')
-    #     if args.reload_datasource:
-    #         log.logger.info("start reload datasource...")
-    #
-    #         os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle'), exist_ok=True)
-    #         df_ratings = spark.read.parquet(rate_path)
-    #         df_behavior = spark.read.parquet(beh_path)
-    #
-    #         log.logger.info("reload datasource done!")
-    #     else:
-    #         log.logger.info("start load datasource...")
-    #
-    #         input_df = load_data()
-    #         df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
-    #         df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-    #
-    #         df_ratings.write.mode('overwrite').parquet(rate_path)
-    #         df_behavior.write.mode('overwrite').parquet(beh_path)
-    #         log.logger.info("save datasource done!")
-    #     return df_ratings, df_behavior
-    # df_ratings, df_behavior = _save_middle()
-
-
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
                             test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
 
@@ -229,20 +191,21 @@ def run(iteration, dt):
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
     save_path = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
-    log.logger.info('start evaluate data...')
+    log.logger.info('start evaluate...')
     evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
+    log.logger.info('evaluate done!')
 
-    log.logger.info("start save data!")
+    log.logger.info("start write hive...")
     save(save_path, table, cfg, dt, spark)
-    log.logger.info("save data done!")
+    log.logger.info("write hive done!")
 
 
     def remove_persist():
-        # todo: 去除磁盘中的中间数据
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
         log.logger.info('remove directory done!')
     remove_persist()
+    log.logger.info("Finished all task!")
 
 
 @timing
