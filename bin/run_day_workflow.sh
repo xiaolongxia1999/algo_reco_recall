@@ -1,5 +1,5 @@
-conda activate muslim_recall
-ROOT_DIR=/data/chengliang/muslim_reco_recall
+HOME=/data/chengliang
+ROOT_DIR=${HOME}/muslim_reco_recall
 cd $ROOT_DIR
 git checkout master
 git pull
@@ -17,7 +17,7 @@ echo """
 
 # 跑模型
 
-PYTHONPATH=.:./src nohup python src/recall/day_recall_workflow.py \
+PYTHONPATH=.:./src nohup ${HOME}/miniconda3/envs/muslim_recall/bin/python src/recall/day_recall_workflow.py \
 --iteration ${iteration} \
 --dt ${dt} \
 >> log/log.${dt}&
@@ -25,6 +25,4 @@ PYTHONPATH=.:./src nohup python src/recall/day_recall_workflow.py \
 ## crontab -e
 ## 集群是utc0时区,需要写个告警,校验下数据量对不对。用户行为日志(庆明)在北京时间13:00前跑完。即utc0的早上5点。
 # 1.召回任务
-#PROJECT_DIR=/data/chengliang/muslim_reco_recall
-#LOG_DIR=${PROJECT_DIR}/log/daily
-#07 12 * * * nohup bash bin/run_day_workflow.sh --iteration "recall_als_2507" >> ${LOG_DIR}/$(date +\%Y-\%m-\%d).log 2>&1 &
+#13 12 * * * cd /data/chengliang/muslim_reco_recall && nohup bash bin/run_day_workflow.sh "recall_als_2507" >> log/daily/$(date +\%Y-\%m-\%d).log 2>&1 &
