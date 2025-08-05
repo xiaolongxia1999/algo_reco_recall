@@ -19,7 +19,7 @@ als:
   rank: 16   # 隐向量维度
   max_iter: 100
   reg_param: 0.01
-  test_ratio: 0.05           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
+  test_ratio: 0.00           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
   rating_col: "rating"
   cold_start_strategy: "drop"
 
