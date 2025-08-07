@@ -20,5 +20,6 @@ hive:
     'hive.exec.parallel': 'true'
     'hive.txn.manager': 'org.apache.hadoop.hive.ql.lockmgr.DummyTxnManager'
 
-
-
+dingding:
+  access_token: 249f9b45249a6b93aba9b34a5cf49227ae81b79b5d397372d5361f1e7d7c8366
+  secret: SEC1492febd09b1ead86f598117123a822773a51c6885d02c48d81e13cbc59f414a
