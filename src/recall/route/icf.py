@@ -13,6 +13,7 @@ import pandas as pd
 from pyspark.sql import functions as F
 
 from conf.system import PathConfig
+from utils.common_util import compress_to_gzip_base64
 
 
 def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20,
@@ -98,7 +99,8 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         trunc_map = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)[:limit]
         trunc_map = [(k, round(v, 2)) for k, v in trunc_map]  # 保留2位小数,防止占存储过大
         json_str = json.dumps(dict(trunc_map))
-        pdf_res = pd.DataFrame([{id_col: id_val, output_col: json_str}])
+        compressed = compress_to_gzip_base64(json_str)
+        pdf_res = pd.DataFrame([{id_col: id_val, output_col: compressed}])
         return pdf_res
 
     schema = f"{id_col} string,{output_col} string"

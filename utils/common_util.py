@@ -5,13 +5,14 @@
 @Description: 
 """
 
-import datetime
+import gzip
+import base64
 
 import addict
 import pandas as pd
 from pyhive import hive
 from ruamel.yaml import YAML
-import zstandard as zstd
+
 
 def read_yml_as_dict(path):
     with open(path, 'r') as f:
@@ -38,18 +39,24 @@ def read_hive(path, sql):
     return pdf
 
 
-def compress(s):
+def compress_to_gzip_base64(data: str) -> str:
     """
-    字符串压缩
-    :param s:
+    gzip+base64编码
+    :param data:
     :return:
     """
-    cctx = zstd.ZstdCompressor(level=22)  # 最高压缩级别
-    compressed = cctx.compress(s.encode("utf-8"))
+    data_bytes = data.encode('utf-8')
+    compressed_data = gzip.compress(data_bytes)
+    base64_data = base64.b64encode(compressed_data).decode('utf-8')
+    return base64_data
 
-    # todo:工程解压
-    dctx = zstd.ZstdDecompressor()
-    decompressed = dctx.decompress(compressed).decode("utf-8")
-    assert decompressed == s
-    return compressed
 
+def decompress_from_gzip_base64(base64_data: str) -> str:
+    """
+    gzip+base64解码
+    :param base64_data:
+    :return:
+    """
+    compressed_data = base64.b64decode(base64_data)
+    decompressed_data = gzip.decompress(compressed_data)
+    return decompressed_data.decode('utf-8')
