@@ -11,7 +11,7 @@ import addict
 import pandas as pd
 from pyhive import hive
 from ruamel.yaml import YAML
-
+import zstandard as zstd
 
 def read_yml_as_dict(path):
     with open(path, 'r') as f:
@@ -36,3 +36,20 @@ def read_hive(path, sql):
     pdf = pd.read_sql(sql, conn)
     conn.close()
     return pdf
+
+
+def compress(s):
+    """
+    字符串压缩
+    :param s:
+    :return:
+    """
+    cctx = zstd.ZstdCompressor(level=22)  # 最高压缩级别
+    compressed = cctx.compress(s.encode("utf-8"))
+
+    # todo:工程解压
+    dctx = zstd.ZstdDecompressor()
+    decompressed = dctx.decompress(compressed).decode("utf-8")
+    assert decompressed == s
+    return compressed
+
