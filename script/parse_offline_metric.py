@@ -18,28 +18,34 @@ def parse_log(path):
     recall_name = ''
     has_metric = False
 
+    idx = 0
     with open(path, 'r', encoding='utf-8') as f:
         for line in f.readlines():
             if sign in line:
                 if re.search(pattern, line):
                     recall_name = re.findall(pattern, line)[-1]
                     has_metric = True
-            if has_metric:
-                items = line.strip().split()
-                if len(items) == 2:
-                    name, value = items
-                    metrics.append((recall_name, name, float(value)))
-                else:
-                    has_metric = False
-                    recall_name = ''
+                    idx = 0
+            else:
+                if has_metric:
+                    idx += 1
+                    if idx > 1:
+                        items = line.strip().split()
+                        if len(items) == 2:
+                            name, value = items
+                            metrics.append((recall_name, name, float(value)))
+                        else:
+                            has_metric = False
+                            recall_name = ''
     pdf = pd.DataFrame(metrics, columns=['recall_name', 'name', 'value'])
     pdf.sort_values(by=['recall_name', 'name'], ascending=True, inplace=True)
     return pdf
 
 
-def merge(path, metric_num, save_path, route_num=3):
+def merge(path, metric_num, route_num=3):
 
-    paths =  [os.path.join(path, file) for file in os.listdir(path)]
+    paths =  [os.path.join(path, file) for file in os.listdir(path) if file!='.init']
+    paths = [i for i in paths if os.path.isfile(i)]
 
     data_list = []
     for path in paths:
@@ -66,18 +72,24 @@ def merge(path, metric_num, save_path, route_num=3):
 if __name__ == '__main__':
 
     import sys
-    input_dir = sys.argv[1]     # 日志目录,相对路径
-    output_path = sys.argv[2]   # 保存路径(csv文件),相对路径
-    metric_num = int(sys.argv[3])
+    # input_dir = sys.argv[1]     # 日志目录,相对路径
+    # output_path = sys.argv[2]   # 保存路径(csv文件),相对路径
+    # metric_num = int(sys.argv[3])
+
+    input_dir = 'log'     # 日志目录,相对路径
+    output_path = 'tmp/metric.0812.csv'   # 保存路径(csv文件),相对路径
+    metric_num = 11
+    route_num = 3
 
     input_path = os.path.join(PathConfig.ROOT_DIR, input_dir)
     output_path = os.path.join(PathConfig.ROOT_DIR, output_path)
-    merge(input_path, metric_num, output_path)
+    merge(input_path, metric_num, route_num=route_num)
 
     """
+    
+    conda activate muslim_recall
     cd /data/chengliang/muslim_reco_recall
-    python script/parse_offline_metric.py \
-    'log/' \
-    'tmp/metric.0812.csv' 
-    10
+    
+    PYTHONPATH=. python script/parse_offline_metric.py 'log/' 'tmp/metric.0812.csv' 10
+    
     """
