@@ -27,7 +27,7 @@ from utils import hive_util
 from utils import date_util
 from utils.time_util import timing
 from lib import log
-
+from utils.common_util import decompress_from_gzip_base64
 
 def _parse_args():
     """解析输入参数"""
@@ -217,7 +217,7 @@ def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
         if not c:
             return []
         try:
-            dic = json.loads(c)
+            dic = json.loads(decompress_from_gzip_base64(c))
             return [k for k,v in sorted(dic.items(), key=lambda x: x[1], reverse=True)]
         except:
             return []
