@@ -34,6 +34,9 @@ def parse_log(path):
                         if len(items) == 2:
                             name, value = items
                             metrics.append((recall_name, name, float(value)))
+                        elif len(items) == 4:
+                            name, recall_name, name, value = items
+                            metrics.append((recall_name, name, float(value)))
                         else:
                             has_metric = False
                             recall_name = ''
