@@ -60,14 +60,17 @@ def merge(path, metric_num, route_num=3):
     data_list = []
     for path in paths:
         iteration = path.split('.')[-1]
-        pdf = parse_log(path)
-        pdf['iteration'] = iteration
-        pdf = pdf[['iteration', 'recall_name', 'name', 'value']]
-        if pdf.shape[0] == metric_num * route_num:
-            data_list.append(pdf)
-            print(f"succeed: {iteration}, metric_num: {pdf.shape[0]}")
-        else:
-            print(f"failed : {iteration}, metric_num: {pdf.shape[0]}, path: {path}")
+        try:
+            pdf = parse_log(path)
+            pdf['iteration'] = iteration
+            pdf = pdf[['iteration', 'recall_name', 'name', 'value']]
+            if pdf.shape[0] == metric_num * route_num:
+                data_list.append(pdf)
+                print(f"succeed: {iteration}, metric_num: {pdf.shape[0]}")
+            else:
+                print(f"failed : {iteration}, metric_num: {pdf.shape[0]}, path: {path}")
+        except:
+            print(f"parse log error: {path}")
 
     pdf_res = pd.concat(data_list, axis=0)
     # pdf_res.to_csv(save_path, index=False, header=True)
