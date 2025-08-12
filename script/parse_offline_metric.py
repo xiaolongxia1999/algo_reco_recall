@@ -10,6 +10,11 @@ import re
 import pandas as pd
 from conf.system import PathConfig
 
+
+def is_digit(s):
+    return re.search('\d+\.\d+', s) is not None
+
+
 def parse_log(path):
     metrics = []
     pattern = r'\[(.*?)\]'
@@ -33,10 +38,12 @@ def parse_log(path):
                         items = line.strip().split()
                         if len(items) == 2:
                             name, value = items
-                            metrics.append((recall_name, name, float(value)))
+                            if is_digit(value):
+                                metrics.append((recall_name, name, float(value)))
                         elif len(items) == 4:
                             name, recall_name, name, value = items
-                            metrics.append((recall_name, name, float(value)))
+                            if is_digit(value):
+                                metrics.append((recall_name, name, float(value)))
                         else:
                             has_metric = False
                             recall_name = ''
