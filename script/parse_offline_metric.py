@@ -60,7 +60,7 @@ def merge(path, metric_num, route_num=3):
             data_list.append(pdf)
             print(f"succeed: {iteration}, metric_num: {pdf.shape[0]}")
         else:
-            print(f"failed : {iteration}, metric_num: {pdf.shape[0]}")
+            print(f"failed : {iteration}, metric_num: {pdf.shape[0]}, path: {path}")
 
     pdf_res = pd.concat(data_list, axis=0)
     # pdf_res.to_csv(save_path, index=False, header=True)
@@ -93,6 +93,6 @@ if __name__ == '__main__':
     conda activate muslim_recall
     cd /data/chengliang/muslim_reco_recall
     
-    PYTHONPATH=. python script/parse_offline_metric.py 'log/' 'tmp/metric.0812.csv' 10
+    PYTHONPATH=. python script/parse_offline_metric.py 'log/' 'tmp/metric.0812.csv' 11
     
     """
