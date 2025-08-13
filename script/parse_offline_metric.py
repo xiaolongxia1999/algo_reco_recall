@@ -77,6 +77,7 @@ def merge(path, metric_num, route_num=3):
     # print(f"saved to {save_path}")
 
     print("console output metric:")
+    print(','.join(pdf_res.columns.tolist()))   # headers
     for row in pdf_res.values:
         s = ','.join([str(i) for i in row])
         print(s)

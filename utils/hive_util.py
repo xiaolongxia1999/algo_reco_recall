@@ -113,6 +113,7 @@ def read_hive_single(sql, conn=None, to_spark=False, spark=None, to_pandas=False
         idx += 1
         if idx % 10000 == 0:
             logger.info(f'fetched {idx} rows')
+    logger.info(f'fetched done, total {idx} rows')
     cursor.close()
     if to_spark:
         if spark is None:
