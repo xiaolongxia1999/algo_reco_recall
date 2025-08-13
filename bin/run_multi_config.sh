@@ -8,6 +8,8 @@ HOME=/data/chengliang
 PYSPARK_PYTHON=${HOME}/miniconda3/envs/muslim_recall/bin/python3
 ROOT_DIR=${HOME}/muslim_reco_recall
 
+conda activate muslim_recall
+
 cd $ROOT_DIR
 git checkout master
 git pull
