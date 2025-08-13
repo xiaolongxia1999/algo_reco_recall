@@ -14,7 +14,7 @@ git pull
 
 # 参数定义
 dt='2025-07-15'
-iterations = (
+iterations=(
   # icf的topN相似用户
   "recall_als_2507_icf_big_fix_weight_icf_top5_bc"
   "recall_als_2507_icf_big_fix_weight_icf_top20_bc"
@@ -36,7 +36,7 @@ iterations = (
 
 echo "check arguments..."
 for iteration in "${iterations[@]}"; do
-    echo "iteration {iteration"
+    echo "iteration ${iteration}"
 done
 
 echo "start run tasks..."
