@@ -19,10 +19,12 @@ from utils.common_util import read_yml_as_dict
 
 
 class DingTalkRobot:
+
     def __init__(self):
-        self.access_token = ''
-        self.secret = ''
-        self.webhook = f"https://oapi.dingtalk.com/robot/send?access_token={access_token}"
+        cfg = read_yml_as_dict(osp.join(PathConfig.CONF_DIR, 'common.yaml'))
+        self.access_token = cfg.dingding.access_token
+        self.secret = cfg.dingding.secret
+        self.webhook = f"https://oapi.dingtalk.com/robot/send?access_token={self.access_token}"
         self.get_access_token()
 
     def get_access_token(self):
@@ -81,19 +83,7 @@ class DingTalkRobot:
 
 # 使用示例
 if __name__ == "__main__":
-    # 替换为你的access_token和secret
-    import os.path as osp
-    from conf.system import PathConfig
-    from utils.common_util import read_yml_as_dict
-    access_token = read_yml_as_dict(osp.join(PathConfig.CONF_DIR, 'common.yaml'))['dingding']['access_token']
-
     robot = DingTalkRobot()
-
-    # # 发送文本告警
-    # robot.send_text(
-    #     content="【系统告警】\n平均召回量低于10",
-    #     at_mobiles=[]  # 要@的手机号
-    # )
 
     msg = f"""
     ### 召回结果告警

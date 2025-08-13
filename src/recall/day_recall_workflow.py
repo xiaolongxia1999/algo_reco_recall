@@ -4,7 +4,7 @@
 @Time:      2025/7/14 19:53
 @Description: 
 """
-
+import datetime
 import json
 import argparse
 import os.path
@@ -28,6 +28,8 @@ from utils import date_util
 from utils.time_util import timing
 from lib import log
 from utils.common_util import decompress_from_gzip_base64
+from utils.alarm_util import DingTalkRobot
+
 
 def _parse_args():
     """解析输入参数"""
@@ -192,7 +194,7 @@ def run(iteration, dt):
     save_path = merge_recall_routes(df_recall_result_paths, output_cols, spark)
 
     log.logger.info('start evaluate...')
-    evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
+    metric_path = evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
     log.logger.info('evaluate done!')
 
     log.logger.info("start write hive...")
@@ -207,6 +209,7 @@ def run(iteration, dt):
     remove_persist()
     log.logger.info("Finished all task!")
 
+    gen_alarm(metric_path, ['recall'])
 
 @timing
 def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
@@ -241,9 +244,31 @@ def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
 
     summary_all = pd.concat(summaries, axis=0)
     os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle', 'metric'), exist_ok=True)
-    path = osp.join(PathConfig.DATA_DIR, 'middle', 'metric', f'{iteration}.xlsx')
+    current_time = date_util.current_time()
+    path = osp.join(PathConfig.DATA_DIR, 'middle', 'metric', f'{current_time}.{iteration}.xlsx')
     summary_all.to_excel(path, index=False)
     log.logger.info(f"save metrics done! at: {path}")
+    return path
+
+
+def gen_alarm(metric_path, metrics=['recall']):
+    dt = datetime.datetime.now().strftime('%Y%m%d')
+    headers = ('【{%s}】召回离线训练!!!\n'
+                  '日期：{%s}')
+    failed_msg = headers % ('失败', dt)
+    if not metric_path or not os.path.exists(metric_path):
+        return failed_msg
+    try:
+        pdf = pd.read_excel(metric_path)
+        pdf1 = pdf[pdf['name'].apply(lambda x: x in metrics)]
+        metric_msg = pdf1.to_string(index=False)
+        succeed_msg = headers % ('成功', dt)
+        msg = f'{succeed_msg}\n{metric_msg}'
+    except:
+        msg = failed_msg
+    robot = DingTalkRobot()
+    robot.send_text(msg)
+    return msg
 
 
 @timing
@@ -382,8 +407,14 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # # 召回pipeline
-    run(args.iteration, args.dt)
+    # # # 召回pipeline
+    # run(args.iteration, args.dt)
+
+    try:
+        run(args.iteration, args.dt)
+    except Exception as e:
+        gen_alarm(None, ['recall'])
+
 
     """
     300万id, 10维向量, 耗时19min43s

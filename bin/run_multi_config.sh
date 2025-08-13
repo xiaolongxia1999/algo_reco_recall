@@ -51,6 +51,7 @@ for iteration in "${iterations[@]}"; do
         start run
           iteration is [${iteration}]
           dt is [${dt}]
+        logfile: log/bc/${iteration}.log
     """
     # 跑模型
     PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src $PYSPARK_PYTHON \
@@ -65,3 +66,6 @@ for iteration in "${iterations[@]}"; do
         echo "Error processing $element, skipping..." >> "$ROOT_DIR/log/bc/${iteration}.log"
     fi
 done
+
+# nohup bash bin/run_multi_config.sh >> log/log.run_multi_config.log 2>&1 &
+# tail -f log/log.run_multi_config.log -n 500
