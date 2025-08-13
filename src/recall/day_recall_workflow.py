@@ -28,7 +28,7 @@ from utils import date_util
 from utils.time_util import timing
 from lib import log
 from utils.common_util import decompress_from_gzip_base64
-from utils.alarm_util import DingTalkRobot
+from utils.alarm_util import gen_alarm
 
 
 def _parse_args():
@@ -251,26 +251,6 @@ def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
     return path
 
 
-def gen_alarm(metric_path, metrics=['recall']):
-    dt = datetime.datetime.now().strftime('%Y%m%d')
-    headers = ('【{%s}】召回离线训练!!!\n'
-                  '日期：{%s}')
-    failed_msg = headers % ('失败', dt)
-    if not metric_path or not os.path.exists(metric_path):
-        return failed_msg
-    try:
-        pdf = pd.read_excel(metric_path)
-        pdf1 = pdf[pdf['name'].apply(lambda x: x in metrics)]
-        metric_msg = pdf1.to_string(index=False)
-        succeed_msg = headers % ('成功', dt)
-        msg = f'{succeed_msg}\n{metric_msg}'
-    except:
-        msg = failed_msg
-    robot = DingTalkRobot()
-    robot.send_text(msg)
-    return msg
-
-
 @timing
 def save(input_path, to, cfg, dt, spark=None):
     cols = cfg.save.output_cols
@@ -414,7 +394,6 @@ if __name__ == '__main__':
         run(args.iteration, args.dt)
     except Exception as e:
         gen_alarm(None, ['recall'])
-
 
     """
     300万id, 10维向量, 耗时19min43s

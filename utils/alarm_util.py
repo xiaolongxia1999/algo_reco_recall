@@ -5,6 +5,9 @@
 @Description: 
 """
 
+import os
+import os.path as osp
+import datetime
 import requests
 import json
 import time
@@ -13,7 +16,7 @@ import hashlib
 import base64
 import urllib.parse
 
-import os.path as osp
+import pandas as pd
 from conf.system import PathConfig
 from utils.common_util import read_yml_as_dict
 
@@ -81,20 +84,32 @@ class DingTalkRobot:
         return response.json()
 
 
+def gen_alarm(metric_path, metrics=[]):
+    dt = datetime.datetime.now().strftime('%Y%m%d')
+    headers = ('离线召回训练【%s】\n'
+                  '日期：%s')
+    robot = DingTalkRobot()
+    failed_msg = headers % ('失败', dt)
+    if not metric_path or not os.path.exists(metric_path):
+        return robot.send_text(failed_msg)
+    try:
+        pdf = pd.read_excel(metric_path)
+        pdf1 = pdf[pdf['name'].apply(lambda x: x in metrics)]
+        pdf1.rename(columns={'route': '召回名', 'name':'指标', 'metric(%)':'值(%)'}, inplace=True)
+        pdf1.reset_index(drop=True, inplace=True)
+        metric_msg = pdf1.to_string(header=False, index=False, justify='left', col_space=10)
+        succeed_msg = headers % ('成功', dt)
+        msg = f'{succeed_msg}\n{metric_msg}'
+    except:
+        msg = failed_msg
+    robot.send_text(msg)
+    return msg
+
+
 # 使用示例
 if __name__ == "__main__":
-    robot = DingTalkRobot()
 
-    msg = f"""
-    ### 召回结果告警
-    类型：平均召回量/用户
-    当前值： 10
-    告警条件：<= 10
-    时间：{time.strftime("%Y-%m-%d %H:%M:%S")}
-    """
-    # 发送Markdown格式告警
-    robot.send_markdown(
-        title="测试召回告警",
-        text=msg,
-        at_mobiles=["13261488051"]
-    )
+    # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/recall_als_2507_icf_big_fix_weight_icf_top20_bc.xlsx'
+    # gen_alarm(path, metrics=['recall'])
+
+    gen_alarm(None, metrics=['recall'])
