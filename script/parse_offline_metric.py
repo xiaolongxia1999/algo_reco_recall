@@ -86,13 +86,14 @@ def merge(path, metric_num, route_num=3):
 if __name__ == '__main__':
 
     import sys
-    # input_dir = sys.argv[1]     # 日志目录,相对路径
-    # output_path = sys.argv[2]   # 保存路径(csv文件),相对路径
-    # metric_num = int(sys.argv[3])
+    input_dir = sys.argv[1]     # 日志目录,相对路径
+    output_path = sys.argv[2]   # 保存路径(csv文件),相对路径
+    metric_num = int(sys.argv[3])
 
-    input_dir = 'log'     # 日志目录,相对路径
-    output_path = 'tmp/metric.0812.csv'   # 保存路径(csv文件),相对路径
-    metric_num = 11
+    # input_dir = 'log'     # 日志目录,相对路径
+    # output_path = 'tmp/metric.0812.csv'   # 保存路径(csv文件),相对路径
+    # metric_num = 11
+
     route_num = 3
 
     input_path = os.path.join(PathConfig.ROOT_DIR, input_dir)

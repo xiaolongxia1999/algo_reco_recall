@@ -393,6 +393,7 @@ if __name__ == '__main__':
     try:
         run(args.iteration, args.dt)
     except Exception as e:
+        log.logger.error(e)
         gen_alarm(None, ['recall'])
 
     """
