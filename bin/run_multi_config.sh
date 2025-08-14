@@ -35,18 +35,20 @@ iterations=(
 #  "recall_als_2507_icf_big_iter200_bc"
 #  "recall_als_2507_icf_big_iter500_bc"
 #  "recall_als_2507_icf_big_iter1000_bc"
-  # node2vec
-  "recall_als_2507_icf_big_fix_weight_n2v_dim_16_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_dim_32_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_dim_64_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_dim_128_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_iter_10_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_iter_20_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_iter_50_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_iter_100_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_window_5_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_window_10_bc"
-  "recall_als_2507_icf_big_fix_weight_n2v_window_20_bc"
+#  # node2vec
+#  "recall_als_2507_icf_big_fix_weight_n2v_dim_16_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_dim_32_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_dim_64_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_dim_128_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_iter_10_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_iter_20_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_iter_50_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_iter_100_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_window_5_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_window_10_bc"
+#  "recall_als_2507_icf_big_fix_weight_n2v_window_20_bc"
+  # 贪婪调优
+  "recall_als_2507_icf_big_fix_weight_greedy"
 )
 
 echo "check arguments..."
