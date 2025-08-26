@@ -261,7 +261,7 @@ def save(input_path, to, cfg, dt, spark=None):
     log.logger.info(f"na counts: {na_counts}")
     log.logger.info(f"finish collect data! start insert into `{to}` ")
     conn, _ = hive_util.get_connection()
-    data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=500, logger=log.logger)
+    data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
     conn.close()
     log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
