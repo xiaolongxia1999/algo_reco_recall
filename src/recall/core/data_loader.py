@@ -6,6 +6,8 @@
 """
 import os.path
 import random
+import traceback
+
 import pandas as pd
 import pyhive.hive
 
@@ -115,6 +117,20 @@ def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000, l
 
     @timing
     def _insert_batch(data):
+
+        try:
+            hive_conf = """
+            set hive.exec.reducers.bytes.per.reducer=134217728;
+            set hive.merge.mapfiles=true;
+            set hive.merge.mapredfiles=true;
+            set hive.merge.size.per.task=134217728;
+            """
+            cursor.execute(hive_conf)
+            conn.commit()
+            logger.info("set hive succeed!")
+        except:
+            logger.error("set hive failed!")
+
         values = ', '.join([str(tuple(i)) for i in data])
         insert_sql = f"""
         INSERT INTO {table} PARTITION ({partition_col}='{dt}')
