@@ -125,7 +125,11 @@ def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000, l
             set hive.merge.mapredfiles=true;
             set hive.merge.size.per.task=134217728;
             """
-            cursor.execute(hive_conf)
+            for cf in hive_conf.splitlines():
+                cf1 = cf.strip(';').strip()
+                if cf1:
+                    cursor.execute(cf1)
+                    logger.info(f"succeed: {cf1}")
             conn.commit()
             logger.info("set hive succeed!")
         except:
