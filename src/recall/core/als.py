@@ -140,8 +140,8 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
 
     user_vec, item_vec = get_vectors(model)
 
-    user_vec.write.option("compression", "none").parquet(u_savepath)
-    item_vec.write.option("compression", "none").parquet(i_savepath)
+    user_vec.write.option("compression", "none").mode('overwrite').parquet(u_savepath)
+    item_vec.write.option("compression", "none").mode('overwrite').parquet(i_savepath)
 
     # user_vec.write.format('parquet').mode('overwrite').save(u_savepath)
     # item_vec.write.format('parquet').mode('overwrite').save(i_savepath)
