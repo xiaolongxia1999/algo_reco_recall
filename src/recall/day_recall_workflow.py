@@ -164,34 +164,46 @@ def run(iteration, dt):
         return input_df
 
     input_df = load_data()
+    log.logger.info("load data done!")
+
     df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
+    log.logger.info("build rating matrix done!")
+
     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
+    log.logger.info("get user behavior history done!")
 
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
                             test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
+    log.logger.info(f"train als done!")
 
     i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'])
+    log.logger.info(f"train node2vec done!")
 
     u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark)
     i_similar_path = distribute_ann_search_faiss(i_emb_path, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features', spark=spark)
     i_similar_n2v_path = distribute_ann_search_faiss(i_emb_n2v_path, top_n=n2v_topn, id_col=item_col, recall_partition=n2v_route, feature_col='features', spark=spark)
+    log.logger.info(f"ann search done!")
 
 
     ucf_save_path = ucf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=ucf_cfg.limit, ann_search_path=u_similar_path,
                         recall_partition=ucf_route)
+    log.logger.info(f"ucf recall done!")
 
     icf_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=icf_cfg.limit, ann_search_path=i_similar_path,
                         recall_partition=icf_route, recent_n=icf_recent_n)
+    log.logger.info(f"icf recall done!")
 
     # n2v召回: n2v的item embedding + icf召回方式
     n2v_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=n2v_cfg.limit, ann_search_path=i_similar_n2v_path,
                         recall_partition=n2v_route, recent_n=n2v_recent_n)
+    log.logger.info(f"node2vec recall done!")
 
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
     save_path = merge_recall_routes(df_recall_result_paths, output_cols, spark)
+    log.logger.info(f"merge recall routes done!")
 
     log.logger.info('start evaluate...')
     metric_path = evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
