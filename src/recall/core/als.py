@@ -145,12 +145,12 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
 
     # user_vec.write.format('parquet').mode('overwrite').save(u_savepath)
     # item_vec.write.format('parquet').mode('overwrite').save(i_savepath)
+    print(f"user embedding saved: [{u_savepath}]\n"
+          f"item embedding saved: [{i_savepath}]")
 
     # todo: 把model.userFactors和model.itemFactors的id列转回string(用indexer)
-    model.write().overwrite().save(model_path)
-    print(f"model saved: [{model_path}]\n"
-          f"user embedding saved: [{u_savepath}]"
-          f"item embedding saved: [{i_savepath}]")
+    model.write().overwrite().option("compression", "none").save(model_path)
+    print(f"model saved: [{model_path}]")
     print("save user and item vec finished!")
 
     return u_savepath, i_savepath
