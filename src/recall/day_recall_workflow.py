@@ -217,6 +217,10 @@ def run(iteration, dt):
     def remove_persist():
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
+        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged'))
+        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf'))
+        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf'))
+        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec'))
         log.logger.info('remove directory done!')
     remove_persist()
     log.logger.info("Finished all task!")
