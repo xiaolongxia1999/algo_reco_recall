@@ -30,7 +30,11 @@ def _init_spark():
              .config("spark.driver.extraJavaOptions", "-Xss8m")
              .config("spark.executor.extraJavaOptions", "-Xss8m")
              .config("spark.sql.parquet.compression.codec", "lz4")
+             .config("spark.driver.maxResultSize", "2g")
+             .config("spark.sql.adaptive.enabled", "true")
+             .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
              .enableHiveSupport().getOrCreate())
+
     spark.sparkContext.setLogLevel("INFO")
     return spark
 
