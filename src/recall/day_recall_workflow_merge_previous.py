@@ -210,6 +210,7 @@ def run(iteration, dt):
     log.logger.info('evaluate done!')
 
 
+    # 追加前15天召回结果列表
     save_path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
     def _merge_yesterday():
         keep_max_days = 30
@@ -244,9 +245,13 @@ def run(iteration, dt):
 
     df_res, dt_list = _merge_yesterday()
 
-    log.logger.info("start write hive...")
-    save(save_path1, table, cfg, dt_list, spark)
-    log.logger.info("write hive done!")
+    log.logger.info(f"merge yesterday count! {df_res.count()}")
+    log.logger.info(f"merge yesterday count! {df_res.select('user_id').distinct().count()}")
+
+
+    # log.logger.info("start write hive...")
+    # save(save_path1, table, cfg, dt_list, spark)
+    # log.logger.info("write hive done!")
 
 
     def remove_persist():
@@ -447,7 +452,8 @@ if __name__ == '__main__':
         run(args.iteration, args.dt)
     except Exception as e:
         log.logger.error(e)
-        gen_alarm(None, ['recall'])
+        pass
+        # gen_alarm(None, ['recall'])
 
     """
     300万id, 10维向量, 耗时19min43s
