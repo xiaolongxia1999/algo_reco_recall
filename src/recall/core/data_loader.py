@@ -152,6 +152,51 @@ def _save_by_batch(pdf, table, cols, partition_col, dt, conn, batch_size=1000, l
     logger.info(f"insert done! total size: {total}")
 
 
+def _save_by_batch_multi_days(pdf, table, cols, partition_col, dt_list, conn, batch_size=1000, logger=None):
+    """插入多天结果"""
+    cursor = conn.cursor()
+    offset = 0
+
+    @timing
+    def _insert_batch(data, dt):
+
+        try:
+            hive_conf = """
+            set hive.exec.reducers.bytes.per.reducer=134217728;
+            set hive.merge.mapfiles=true;
+            set hive.merge.mapredfiles=true;
+            set hive.merge.size.per.task=134217728;
+            """
+            for cf in hive_conf.splitlines():
+                cf1 = cf.strip(';').strip()
+                if cf1:
+                    cursor.execute(cf1)
+                    logger.info(f"succeed: {cf1}")
+            conn.commit()
+            logger.info("set hive succeed!")
+        except:
+            logger.error("set hive failed!")
+
+        values = ', '.join([str(tuple(i)) for i in data])
+        insert_sql = f"""
+        INSERT INTO {table} PARTITION ({partition_col}='{dt}')
+        VALUES {values}
+        """
+        cursor.execute(insert_sql)
+        conn.commit()
+
+    for dt in dt_list:
+        pdf1 = pdf[pdf['dt']==dt]
+        total = pdf1.shape[0]
+        while offset <= total:
+            end = min(offset + batch_size, total)
+            batch = pdf1.iloc[offset:end][cols].values.tolist()
+            _insert_batch(batch, dt)
+            offset += batch_size
+            logger.info(f"insert size: [{offset}/{total}]")
+        logger.info(f"insert done! date: {dt}, total size: {total}")
+
+
 if __name__ == '__main__':
 
     # _read_data_hive()
