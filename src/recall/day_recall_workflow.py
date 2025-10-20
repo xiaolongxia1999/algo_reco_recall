@@ -211,7 +211,8 @@ def run(iteration, dt):
     log.logger.info('evaluate done!')
 
     log.logger.info("start write hive...")
-    save(save_path, table, cfg, dt, spark)
+    # save(save_path, table, cfg, dt, spark)
+    load_and_save(iteration, dt)
     log.logger.info("write hive done!")
 
 
@@ -219,6 +220,7 @@ def run(iteration, dt):
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged'))
+        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged1'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf'))
         shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec'))
@@ -422,7 +424,7 @@ def run_eval(iteration, dt):
     log.logger.info(f"finish evaluate data!")
 
 
-def restore(iteration, dt):
+def load_and_save(iteration, dt):
     spark = _init_spark()
     cfg = _read_config(iteration)
     to = cfg.save.table
@@ -456,11 +458,8 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # try:
-    #     run(args.iteration, args.dt)
-    # except Exception as e:
-    #     log.logger.error(e)
-    #     gen_alarm(None, ['recall'])
-
-    restore(args.iteration, args.dt)
-
+    try:
+        run(args.iteration, args.dt)
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'])
