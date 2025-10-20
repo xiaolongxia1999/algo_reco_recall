@@ -12,6 +12,7 @@ import os.path as osp
 import shutil
 import numpy as np
 import pandas as pd
+import polars as pl
 from pyspark.sql import functions as F
 
 from spark_util import _init_spark
@@ -282,44 +283,69 @@ def save(input_path, to, cfg, dt, spark=None):
     log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
 
-def restore(iteration, dt):
-    cfg = _read_config(iteration)
+# @timing
+# def save(input_path, to, cfg, dt, spark=None):
+#     import polars as pl
+#     cols = cfg.save.output_cols
+#     partition_col = cfg.save.partition_col
+#
+#     for path in os.listdir(input_path):
+#         path1 = os.path.join(input_path, path)
+#         if path1.endswith('.parquet'):
+#             df = pl.read_parquet(path, use_pyarrow=True)
+#             df = pl.read_parquet(path1,use_pyarrow=True)
+#
+#
+#
+#     df = spark.read.parquet(input_path).select(cols)
+#     pdf = df.toPandas()
+#     na_counts = pdf.isna().sum()
+#     log.logger.info(f"na counts: {na_counts}")
+#     log.logger.info(f"finish collect data! start insert into `{to}` ")
+#     conn, _ = hive_util.get_connection()
+#     data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
+#     conn.close()
+#     log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
-    data_cfg = cfg.data
-    user_col = data_cfg.input_cols.user_col
-    item_col = data_cfg.input_cols.item_col
-    ts_col = data_cfg.input_cols.click_ts_col
 
-    filter_expr = data_cfg.interest_expr
-
-    als_cfg = cfg.als
-    rank = int(als_cfg.rank)
-    max_iter = int(als_cfg.max_iter)
-    weights = als_cfg.weights
-    reg_param = float(als_cfg.reg_param)
-    test_ratio = float(als_cfg.test_ratio)
-    cold_start_strategy = als_cfg.cold_start_strategy
-
-    ucf_cfg = cfg.route.ucf
-    ucf_topn = ucf_cfg.ann_search.top_n
-    ucf_route = ucf_cfg.name
-
-    icf_cfg = cfg.route.icf
-    icf_topn = icf_cfg.ann_search.top_n
-    icf_route = icf_cfg.name
-    icf_recent_n = icf_cfg.recent_n
-
-    # 预定义列,中间数据流转用
-    # similar_id_col = 'similar_ids'
-    # similar_score_col = 'similar_scores'
-    rating_col = 'rating'
-
-    # todo: 换成jdbc读取
-    spark = _init_spark()
-
-    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    table = cfg.save.table
-    save(save_path, table, cfg, dt, spark=spark)
+# def restore(iteration, dt):
+#     cfg = _read_config(iteration)
+#
+#     data_cfg = cfg.data
+#     user_col = data_cfg.input_cols.user_col
+#     item_col = data_cfg.input_cols.item_col
+#     ts_col = data_cfg.input_cols.click_ts_col
+#
+#     filter_expr = data_cfg.interest_expr
+#
+#     als_cfg = cfg.als
+#     rank = int(als_cfg.rank)
+#     max_iter = int(als_cfg.max_iter)
+#     weights = als_cfg.weights
+#     reg_param = float(als_cfg.reg_param)
+#     test_ratio = float(als_cfg.test_ratio)
+#     cold_start_strategy = als_cfg.cold_start_strategy
+#
+#     ucf_cfg = cfg.route.ucf
+#     ucf_topn = ucf_cfg.ann_search.top_n
+#     ucf_route = ucf_cfg.name
+#
+#     icf_cfg = cfg.route.icf
+#     icf_topn = icf_cfg.ann_search.top_n
+#     icf_route = icf_cfg.name
+#     icf_recent_n = icf_cfg.recent_n
+#
+#     # 预定义列,中间数据流转用
+#     # similar_id_col = 'similar_ids'
+#     # similar_score_col = 'similar_scores'
+#     rating_col = 'rating'
+#
+#     # todo: 换成jdbc读取
+#     spark = _init_spark()
+#
+#     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+#     table = cfg.save.table
+#     save(save_path, table, cfg, dt, spark=spark)
 
 
 def run_eval(iteration, dt):
@@ -396,6 +422,33 @@ def run_eval(iteration, dt):
     log.logger.info(f"finish evaluate data!")
 
 
+def restore(iteration, dt):
+    spark = _init_spark()
+    cfg = _read_config(iteration)
+    to = cfg.save.table
+
+    path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
+
+    df = spark.read.parquet(path)
+    df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
+
+    plf = pl.read_parquet(path1)
+    pdf = plf.to_pandas()
+
+    na_counts = pdf.isna().sum()
+    log.logger.info(f"na counts: {na_counts}")
+
+    cols = cfg.save.output_cols
+    partition_col = cfg.save.partition_col
+
+    log.logger.info(f"finish collect data! start insert into `{to}` ")
+    conn, _ = hive_util.get_connection()
+    data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
+    conn.close()
+    log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
+
+
 if __name__ == '__main__':
 
     log.init_logger('spark')
@@ -403,15 +456,11 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # # # 召回pipeline
-    # run(args.iteration, args.dt)
+    # try:
+    #     run(args.iteration, args.dt)
+    # except Exception as e:
+    #     log.logger.error(e)
+    #     gen_alarm(None, ['recall'])
 
-    try:
-        run(args.iteration, args.dt)
-    except Exception as e:
-        log.logger.error(e)
-        gen_alarm(None, ['recall'])
+    restore(args.iteration, args.dt)
 
-    """
-    300万id, 10维向量, 耗时19min43s
-    """

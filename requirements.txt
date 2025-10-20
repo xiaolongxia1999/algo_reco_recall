@@ -22,3 +22,4 @@ xlsxwriter==3.2.5
 requests==2.32.4
 idna==3.10
 zstandard==0.23.0
+polars==0.19.19
