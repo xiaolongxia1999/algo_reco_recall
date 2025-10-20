@@ -433,7 +433,7 @@ def restore(iteration, dt):
     df = spark.read.parquet(path)
     df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
 
-    plf = pl.read_parquet(path1)
+    plf = pl.read_parquet(f'{path1}/*.parquet')
     pdf = plf.to_pandas()
 
     na_counts = pdf.isna().sum()
