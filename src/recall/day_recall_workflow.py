@@ -38,6 +38,8 @@ def _parse_args():
     parser.add_argument('--iteration',type=str, required=True, help='迭代版本，示例: recall_als_2507')
     parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
     parser.add_argument('--reload_datasource', action='store_true', help='是否重载数据')
+    parser.add_argument('--restore', action='store_true', help='恢复最后一步:写入数据,必须制定metric path')
+    parser.add_argument('--metric_path', type=str, help='各召回评估指标路径')
 
     args = parser.parse_args()
     return args
@@ -101,6 +103,17 @@ def get_user_history(df, id_col, item_col, rating_col, time_col):
     df_user_hist = df.groupby(id_col).agg(*agg_exprs)
     df_user_hist = df_user_hist.withColumnRenamed(item_col, 'item_list')
     return df_user_hist
+
+
+def remove_persist():
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged1'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec'))
+    log.logger.info('remove directory done!')
 
 
 @timing
@@ -214,21 +227,11 @@ def run(iteration, dt):
     # save(save_path, table, cfg, dt, spark)
     load_and_save(iteration, dt)
     log.logger.info("write hive done!")
-
-
-    def remove_persist():
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged'))
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged1'))
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf'))
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf'))
-        shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec'))
-        log.logger.info('remove directory done!')
     remove_persist()
     log.logger.info("Finished all task!")
 
     gen_alarm(metric_path, ['recall'])
+
 
 @timing
 def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
@@ -308,46 +311,6 @@ def save(input_path, to, cfg, dt, spark=None):
 #     data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
 #     conn.close()
 #     log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
-
-
-# def restore(iteration, dt):
-#     cfg = _read_config(iteration)
-#
-#     data_cfg = cfg.data
-#     user_col = data_cfg.input_cols.user_col
-#     item_col = data_cfg.input_cols.item_col
-#     ts_col = data_cfg.input_cols.click_ts_col
-#
-#     filter_expr = data_cfg.interest_expr
-#
-#     als_cfg = cfg.als
-#     rank = int(als_cfg.rank)
-#     max_iter = int(als_cfg.max_iter)
-#     weights = als_cfg.weights
-#     reg_param = float(als_cfg.reg_param)
-#     test_ratio = float(als_cfg.test_ratio)
-#     cold_start_strategy = als_cfg.cold_start_strategy
-#
-#     ucf_cfg = cfg.route.ucf
-#     ucf_topn = ucf_cfg.ann_search.top_n
-#     ucf_route = ucf_cfg.name
-#
-#     icf_cfg = cfg.route.icf
-#     icf_topn = icf_cfg.ann_search.top_n
-#     icf_route = icf_cfg.name
-#     icf_recent_n = icf_cfg.recent_n
-#
-#     # 预定义列,中间数据流转用
-#     # similar_id_col = 'similar_ids'
-#     # similar_score_col = 'similar_scores'
-#     rating_col = 'rating'
-#
-#     # todo: 换成jdbc读取
-#     spark = _init_spark()
-#
-#     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-#     table = cfg.save.table
-#     save(save_path, table, cfg, dt, spark=spark)
 
 
 def run_eval(iteration, dt):
@@ -451,6 +414,18 @@ def load_and_save(iteration, dt):
     log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
 
+def restore_save(iteration, dt, metric_path):
+    """最后一步保存至hive，恢复中间缓存数据"""
+
+    log.logger.info("start write hive...")
+    load_and_save(iteration, dt)
+    log.logger.info("write hive done!")
+    remove_persist()
+    log.logger.info("Finished all task!")
+
+    gen_alarm(metric_path, ['recall'])
+
+
 if __name__ == '__main__':
 
     log.init_logger('spark')
@@ -459,7 +434,10 @@ if __name__ == '__main__':
     _log_args()
 
     try:
-        run(args.iteration, args.dt)
+        if not args.restore:
+            run(args.iteration, args.dt)
+        else:
+            restore_save(args.iteration, args.dt, args.metric_path)
     except Exception as e:
         log.logger.error(e)
         gen_alarm(None, ['recall'])
