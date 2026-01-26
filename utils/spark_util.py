@@ -35,7 +35,6 @@ class DorisHelper:
             database = self.props['database']
         user = self.props['user']
         password = self.props['password']
-        driver = self.props['driver']
         if use_port:
             jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
         else:
@@ -43,7 +42,7 @@ class DorisHelper:
         properties = {
             "user": user,
             "password": password,
-            "driver": driver,  # mysql5.x
+            "driver": self.driver_name,  # mysql5.x
             # "driver": "com.mysql.cj.jdbc.Driver", # mysql8.x+使用
             # 性能优化参数
             "fetchsize": f"{self.fetchsize}",
