@@ -90,6 +90,7 @@ class DorisHelper:
             connection = pymysql.connect(**props)
             with connection.cursor() as cursor:
                 print(f"正在执行 SQL: {sql}")
+                # todo: 报错:出现错误: (1105, 'errCode = 2, detailMessage = delete command could be only used on olap table')
                 affected_rows = cursor.execute(sql)
                 connection.commit()
                 print(f"执行成功！受影响行数: {affected_rows}")

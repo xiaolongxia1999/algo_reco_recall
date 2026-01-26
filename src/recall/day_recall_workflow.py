@@ -172,16 +172,13 @@ def run(iteration, dt):
     log.logger.info(f"sample source date range: start {start}, end {end}")
 
     def load_data():
-        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
-        schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
+        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 limit 1000"
         log.logger.info("start load data...")
-        # conn, _ = hive_util.get_connection()
-        # input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
-        # conn.close()
 
         doris_cfg = _read_config(read_common=True).doris
+        db = doris_cfg.database
         helper = DorisHelper(spark, doris_cfg)
-        input_df = helper.doris_jdbc_read(sql, is_table=False)
+        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
         if filter_expr:
             input_df = input_df.where(filter_expr)
         log.logger.info(f"input data count: {input_df.count()}")
@@ -235,7 +232,8 @@ def run(iteration, dt):
 
     log.logger.info("start write hive...")
     # save(save_path, table, cfg, dt, spark)
-    load_and_save(iteration, dt)
+    load_and_save(iteration, '2026-01-09')
+    # load_and_save(iteration, dt)
     log.logger.info("write hive done!")
     remove_persist()
     log.logger.info("Finished all task!")
@@ -408,30 +406,17 @@ def load_and_save(iteration, dt):
     path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
 
     df = spark.read.parquet(path)
-    # df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
-    #
-    # plf = pl.read_parquet(f'{path1}/*.parquet')
-    # pdf = plf.to_pandas()
-    #
-    # na_counts = pdf.isna().sum()
-    # log.logger.info(f"na counts: {na_counts}")
-    #
-    # cols = cfg.save.output_cols
-    # partition_col = cfg.save.partition_col
-
-    # log.logger.info(f"finish collect data! start insert into `{to}` ")
-    # conn, _ = hive_util.get_connection()
-    # data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
-    # conn.close()
+    df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
+    log.logger.info(f"save merge data at: {path1}")
 
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
-
-    delete_sql = f"DELETE FROM {to} WHERE dt = '{dt}'"
-    log.logger.info(f"start insert into `{to}` ")
+    # todo: delete语句暂时无效,是外部表
+    # delete_sql = f"DELETE FROM {to} WHERE dt = '{dt}'"
+    # log.logger.info(f"start insert into `{to}` ")
+    df = df.withColumn(partition_col, F.lit(dt))
     df1 = df.select(output_cols+[partition_col])
-    helper.doris_jdbc_write(df1, save_table=to, delete_sql=delete_sql)
-
+    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
 
 def test_doris():
@@ -474,13 +459,13 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # try:
-    #     if not args.restore:
-    #         run(args.iteration, args.dt)
-    #     else:
-    #         restore_save(args.iteration, args.dt, args.metric_path)
-    # except Exception as e:
-    #     log.logger.error(e)
-    #     gen_alarm(None, ['recall'])
+    try:
+        if not args.restore:
+            run(args.iteration, args.dt)
+        else:
+            restore_save(args.iteration, args.dt, args.metric_path)
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'])
 
-    test_doris()
+    # test_doris()
