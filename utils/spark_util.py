@@ -130,7 +130,7 @@ class DorisHelper:
                 .option("isolationLevel", "NONE") \
                 .save()
         elif format == 'doris':
-            df.write.format("doris") \
+            df.write.format("org.apache.doris.spark.sql") \
                 .option("doris.fenodes", f"{host}:{port}") \
                 .option("doris.table.identifier", save_table) \
                 .option("user", user) \
