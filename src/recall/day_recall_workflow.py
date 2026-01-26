@@ -405,8 +405,8 @@ def load_and_save(iteration, dt):
     path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
 
     df = spark.read.parquet(path)
-    df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
-    log.logger.info(f"save merge data at: {path1}")
+    # df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
+    # log.logger.info(f"save merge data at: {path1}")
 
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
