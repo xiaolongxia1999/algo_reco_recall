@@ -105,6 +105,7 @@ class DorisHelper:
         jdbc_url, properties = self.get_jdbc_url_and_props(use_port=use_port)
         if delete_sql:
             self.execute_sql_via_jdbc(delete_sql)
+            print(f"删除当天数据成功: {delete_sql}")
         user, pwd, driver = properties['user'], properties['password'], properties['driver']
         df.write.format("jdbc") \
             .option("url", jdbc_url) \
