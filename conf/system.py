@@ -27,6 +27,7 @@ class PathConfig(object):
 
     SPARK_UDF_JAR = [
         osp.join(LIB_DIR, 'jar', 'mysql-connector-java-5.1.49.jar'),
+        osp.join(LIB_DIR, 'jar', 'spark-doris-connector-spark-3.3-25.0.0.jar'),
         osp.join(LIB_DIR, 'jar', 'hive-exec-2.1.1.jar'),
         osp.join(LIB_DIR, 'jar', 'hive-metastore-2.1.1.jar'),
         # osp.join(LIB_DIR, 'jar', 'hive-jdbc-2.1.1-cdh6.3.2-standalone.jar'),
