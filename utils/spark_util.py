@@ -20,10 +20,10 @@ class ExecuteType:
 
 class DorisHelper:
 
-    def __init__(self, spark, props, driver_name='com.mysql.jdbc.Driver', fetchsize=1000, timeout=300):
+    def __init__(self, spark, props, fetchsize=1000, timeout=300):
         self.spark = spark
         self.props = props
-        self.driver_name = driver_name
+        self.driver_name = props['driver']
         self.fetchsize = fetchsize
         self.timeout = timeout
 
@@ -69,7 +69,7 @@ class DorisHelper:
         df = self.spark.read.jdbc(url=jdbc_url, table=query, properties=properties)
         return df
 
-    def get_connection_from_spark(self, ):
+    def get_connection_from_spark(self):
         jdbc_url, properties = self.get_jdbc_url_and_props()
         # 获取 JVM 引用
         gw = self.spark._sc._gateway
