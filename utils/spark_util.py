@@ -117,7 +117,7 @@ class DorisHelper:
             self.execute_doris_sql(delete_sql)
             print(f"删除当天数据成功: {delete_sql}")
         user, pwd, driver = properties['user'], properties['password'], properties['driver']
-        host, port = properties['host'], properties['port']
+        host, port = self.props['host'], self.props['port']
         if format == 'jdbc':
             df.repartition(partition_num).write.format("jdbc") \
                 .option("url", jdbc_url) \
