@@ -454,11 +454,11 @@ def restore_save(iteration, dt, metric_path):
 
 if __name__ == '__main__':
 
-    # log.init_logger('spark')
-    #
-    # args = _parse_args()
-    # _log_args()
-    #
+    log.init_logger('spark')
+
+    args = _parse_args()
+    _log_args()
+
     # try:
     #     if not args.restore:
     #         run(args.iteration, args.dt)
