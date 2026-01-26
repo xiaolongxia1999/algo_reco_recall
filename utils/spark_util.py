@@ -8,6 +8,7 @@
 # ===============================================================
 
 import time
+import pymysql
 from py4j.java_gateway import java_import
 
 
@@ -34,6 +35,7 @@ class DorisHelper:
             database = self.props['database']
         user = self.props['user']
         password = self.props['password']
+        driver = self.props['driver']
         if use_port:
             jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
         else:
@@ -41,7 +43,7 @@ class DorisHelper:
         properties = {
             "user": user,
             "password": password,
-            "driver": "com.mysql.jdbc.Driver",  # mysql5.x
+            "driver": driver,  # mysql5.x
             # "driver": "com.mysql.cj.jdbc.Driver", # mysql8.x+使用
             # 性能优化参数
             "fetchsize": f"{self.fetchsize}",
@@ -81,17 +83,37 @@ class DorisHelper:
         conn = gw.jvm.java.sql.DriverManager.getConnection(jdbc_url, user, password)
         return conn
 
-    def execute_sql_via_jdbc(self, sql):
-
-        conn = self.get_connection_from_spark()
+    def execute_doris_sql(self, sql):
+        connection = None
         try:
-            # 创建 Statement 并执行
-            stmt = conn.createStatement()
-            stmt.execute(sql)
-            print(f"SQL执行成功: \n{sql}")
-            stmt.close()
+            connection = pymysql.connect(**self.props)
+            with connection.cursor() as cursor:
+                print(f"正在执行 SQL: {sql}")
+                affected_rows = cursor.execute(sql)
+                connection.commit()
+                print(f"执行成功！受影响行数: {affected_rows}")
+        except Exception as e:
+            print(f"出现错误: {e}")
+            if connection:
+                connection.rollback()
         finally:
-            conn.close()
+            # 4. 关闭连接
+            if connection:
+                connection.close()
+
+    # def execute_sql_via_jdbc(self, sql):
+    #
+    #     conn = self.get_connection_from_spark()
+    #     try:
+    #         # 创建 Statement 并执行
+    #         stmt = conn.createStatement()
+    #         stmt.execute(sql)
+    #         print(f"SQL执行成功: \n{sql}")
+    #         stmt.close()
+    #     finally:
+    #         conn.close()
+
+
 
     def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True):
         """
@@ -104,7 +126,7 @@ class DorisHelper:
         """
         jdbc_url, properties = self.get_jdbc_url_and_props(use_port=use_port)
         if delete_sql:
-            self.execute_sql_via_jdbc(delete_sql)
+            self.execute_doris_sql(delete_sql)
             print(f"删除当天数据成功: {delete_sql}")
         user, pwd, driver = properties['user'], properties['password'], properties['driver']
         df.write.format("jdbc") \
