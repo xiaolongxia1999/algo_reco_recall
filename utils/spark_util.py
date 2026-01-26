@@ -35,7 +35,7 @@ class DorisHelper:
         user = self.props['user']
         password = self.props['password']
 
-        jdbc_url = f"jdbc:mysql://{host}:{port}/{database}"
+        jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
         properties = {
             "user": user,
             "password": password,
