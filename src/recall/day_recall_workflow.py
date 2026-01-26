@@ -172,7 +172,7 @@ def run(iteration, dt):
     log.logger.info(f"sample source date range: start {start}, end {end}")
 
     def load_data():
-        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 limit 1000"
+        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 limit 1000 "
         log.logger.info("start load data...")
 
         doris_cfg = _read_config(read_common=True).doris
@@ -426,7 +426,7 @@ def test_doris():
 
     db = 'muslim.ai_muslim'
     use_port=True
-    query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 """
+    query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' """
     df = helper.doris_jdbc_read(query, is_table=False, database=db, use_port=use_port)
     df.printSchema()
     print("读取成功")
