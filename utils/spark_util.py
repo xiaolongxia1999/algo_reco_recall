@@ -130,8 +130,9 @@ class DorisHelper:
                 .option("isolationLevel", "NONE") \
                 .save()
         elif format == 'doris':
+            # 必须为8030端口
             df.write.format("doris") \
-                .option("doris.fenodes", f"{host}:{port}") \
+                .option("doris.fenodes", f"{host}:8030") \
                 .option("doris.table.identifier", save_table) \
                 .option("user", user) \
                 .option("password", pwd) \
