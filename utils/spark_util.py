@@ -105,12 +105,13 @@ class DorisHelper:
         jdbc_url, properties = self.get_jdbc_url_and_props(use_port=use_port)
         if delete_sql:
             self.execute_sql_via_jdbc(delete_sql)
-        user, pwd = properties['user'], properties['password']
+        user, pwd, driver = properties['user'], properties['password'], properties['driver']
         df.write.format("jdbc") \
             .option("url", jdbc_url) \
             .option("dbtable", save_table) \
             .option("user", user) \
             .option("password", pwd) \
+            .option("driver", driver) \
             .mode("append") \
             .save()
 

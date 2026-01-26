@@ -37,3 +37,4 @@ doris:
   user: 'ai_cl_muslim_doris_offline_ro'
   password: 'or_2d_tG0wtNhgW_'
   database: 'muslim.ai_muslim'
+  driver: 'com.mysql.cj.jdbc.Driver'
