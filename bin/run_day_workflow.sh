@@ -18,7 +18,7 @@ echo """
 """
 
 # 跑模型
-export PYSPARK_PYTHON=${HOME}/miniconda3/envs/muslim_recall/bin/python3
+export PYSPARK_PYTHON=/data/anaconda3/envs/muslim_recall/bin/python3
 PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src nohup $PYSPARK_PYTHON \
 src/recall/day_recall_workflow.py \
 --iteration ${iteration} \
