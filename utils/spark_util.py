@@ -103,21 +103,7 @@ class DorisHelper:
             if connection:
                 connection.close()
 
-    # def execute_sql_via_jdbc(self, sql):
-    #
-    #     conn = self.get_connection_from_spark()
-    #     try:
-    #         # 创建 Statement 并执行
-    #         stmt = conn.createStatement()
-    #         stmt.execute(sql)
-    #         print(f"SQL执行成功: \n{sql}")
-    #         stmt.close()
-    #     finally:
-    #         conn.close()
-
-
-
-    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True):
+    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200):
         """
         写入doris:
             1.先删除某个分区
@@ -131,7 +117,7 @@ class DorisHelper:
             self.execute_doris_sql(delete_sql)
             print(f"删除当天数据成功: {delete_sql}")
         user, pwd, driver = properties['user'], properties['password'], properties['driver']
-        df.write.format("jdbc") \
+        df.repartition(partition_num).write.format("jdbc") \
             .option("url", jdbc_url) \
             .option("dbtable", save_table) \
             .option("user", user) \
@@ -139,7 +125,6 @@ class DorisHelper:
             .option("driver", driver) \
             .mode("append") \
             .save()
-
 
 
 def write_hive_by_jdbc(df, table, props, partition_expr=None, logger=None):

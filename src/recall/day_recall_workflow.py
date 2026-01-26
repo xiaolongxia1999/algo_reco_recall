@@ -454,18 +454,19 @@ def restore_save(iteration, dt, metric_path):
 
 if __name__ == '__main__':
 
-    log.init_logger('spark')
+    # log.init_logger('spark')
+    #
+    # args = _parse_args()
+    # _log_args()
+    #
+    # try:
+    #     if not args.restore:
+    #         run(args.iteration, args.dt)
+    #     else:
+    #         restore_save(args.iteration, args.dt, args.metric_path)
+    # except Exception as e:
+    #     log.logger.error(e)
+    #     gen_alarm(None, ['recall'])
 
-    args = _parse_args()
-    _log_args()
 
-    try:
-        if not args.restore:
-            run(args.iteration, args.dt)
-        else:
-            restore_save(args.iteration, args.dt, args.metric_path)
-    except Exception as e:
-        log.logger.error(e)
-        gen_alarm(None, ['recall'])
-
-    # test_doris()
+    load_and_save('recall_als_2507', '2026-01-06')
