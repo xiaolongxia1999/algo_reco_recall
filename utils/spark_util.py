@@ -27,15 +27,17 @@ class DorisHelper:
         self.fetchsize = fetchsize
         self.timeout = timeout
 
-    def get_jdbc_url_and_props(self, database=None):
+    def get_jdbc_url_and_props(self, database=None, use_port=True):
         host = self.props['host']
         port = self.props['port']
         if not database:
             database = self.props['database']
         user = self.props['user']
         password = self.props['password']
-
-        jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
+        if use_port:
+            jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
+        else:
+            jdbc_url = f"jdbc:mysql://{host}/{database}?useSSL=false"
         properties = {
             "user": user,
             "password": password,
@@ -47,7 +49,7 @@ class DorisHelper:
         }
         return jdbc_url, properties
 
-    def doris_jdbc_read(self, query, is_table=False, database=None):
+    def doris_jdbc_read(self, query, is_table=False, database=None, use_port=True):
         """
         spark通过jdbc读取starrocks
         :param spark(SparkSession):
@@ -60,7 +62,7 @@ class DorisHelper:
         :param partition_expr: 插入分区表达式,例如: dt='2025-12-24'
         :return: SparkSession.DataFrame
         """
-        jdbc_url, properties = self.get_jdbc_url_and_props(database=database)
+        jdbc_url, properties = self.get_jdbc_url_and_props(database=database, use_port=use_port)
         print(f"jdbc url: {jdbc_url}")
         print(f"properties: {properties}")
         query = query if is_table else f"({query}) as temp"
@@ -91,7 +93,7 @@ class DorisHelper:
         finally:
             conn.close()
 
-    def doris_jdbc_write(self, df, save_table, delete_sql=None):
+    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True):
         """
         写入doris:
             1.先删除某个分区
@@ -100,7 +102,7 @@ class DorisHelper:
         :param delete_sql(str): 删除某个分区表
         :return:
         """
-        jdbc_url, properties = self.get_jdbc_url_and_props()
+        jdbc_url, properties = self.get_jdbc_url_and_props(use_port=use_port)
         if delete_sql:
             self.execute_sql_via_jdbc(delete_sql)
         user, pwd = properties['user'], properties['password']

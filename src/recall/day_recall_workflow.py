@@ -440,14 +440,15 @@ def test_doris():
     helper = DorisHelper(spark, props)
 
     db = 'default'
+    use_port=False
     query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 """
-    df = helper.doris_jdbc_read(query, is_table=False, database=db)
+    df = helper.doris_jdbc_read(query, is_table=False, database=db, use_port=use_port)
     df.printSchema()
     print("读取成功")
 
 
     delete_sql = f"DELETE FROM ai_muslim.ai_muslim_algo_rec_recall_post_list WHERE dt = '2025-07-01' "
-    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql)
+    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql, use_port=use_port)
     print("写入成功")
 
 
