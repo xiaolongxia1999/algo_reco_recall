@@ -74,7 +74,7 @@ class DorisHelper:
         # 获取 JVM 引用
         gw = self.spark._sc._gateway
         # 加载 MySQL 驱动类
-        gw.jvm.Class.forName(self.driver_name)
+        gw.jvm.Class.forName('com.mysql.jdbc.Driver')
         user = properties['user']
         password = properties['password']
         # 获取连接
