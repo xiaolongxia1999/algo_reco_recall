@@ -26,7 +26,6 @@ from recall.core import data_loader
 from recall.core import metric
 from utils import hive_util
 from utils import date_util
-from utils.spark_util import DorisHelper
 from utils.time_util import timing
 from lib import log
 from utils.common_util import decompress_from_gzip_base64
@@ -87,13 +86,8 @@ def merge_recall_routes(result_paths, cols, spark):
     return save_path
 
 
-def _read_config(iteration=None, read_common=False):
-    if iteration:
-        cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
-    elif read_common:
-        cf_path = osp.join(PathConfig.CONF_DIR, 'common.yaml')
-    else:
-        raise Exception('empty iteration and read_common value')
+def _read_config(iteration):
+    cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
     config = common_util.read_yml_as_dict(cf_path)
     return config
 
@@ -173,12 +167,11 @@ def run(iteration, dt):
 
     def load_data():
         sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+        schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
         log.logger.info("start load data...")
-
-        doris_cfg = _read_config(read_common=True).doris
-        db = doris_cfg.database
-        helper = DorisHelper(spark, doris_cfg)
-        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
+        conn, _ = hive_util.get_connection()
+        input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
+        conn.close()
         if filter_expr:
             input_df = input_df.where(filter_expr)
         log.logger.info(f"input data count: {input_df.count()}")
@@ -398,45 +391,27 @@ def load_and_save(iteration, dt):
     spark = _init_spark()
     cfg = _read_config(iteration)
     to = cfg.save.table
-    output_cols = cfg.save.output_cols
-    partition_col = cfg.save.partition_col
 
     path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
 
     df = spark.read.parquet(path)
-    # df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
-    # log.logger.info(f"save merge data at: {path1}")
+    df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
 
-    doris_cfg = _read_config(read_common=True).doris
-    helper = DorisHelper(spark, doris_cfg)
-    # todo: delete语句暂时无效,是外部表
-    # delete_sql = f"DELETE FROM {to} WHERE dt = '{dt}'"
-    # log.logger.info(f"start insert into `{to}` ")
-    df = df.withColumn(partition_col, F.lit(dt))
-    df1 = df.select(output_cols+[partition_col])
-    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True)
-    log.logger.info(f"save table succeed! insert {df1.count()} rows")
+    plf = pl.read_parquet(f'{path1}/*.parquet')
+    pdf = plf.to_pandas()
 
-def test_doris():
-    spark = _init_spark()
-    props = _read_config(read_common=True).doris
-    helper = DorisHelper(spark, props)
+    na_counts = pdf.isna().sum()
+    log.logger.info(f"na counts: {na_counts}")
 
-    db = 'muslim.ai_muslim'
-    use_port=True
-    query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' """
-    df = helper.doris_jdbc_read(query, is_table=False, database=db, use_port=use_port)
-    df.printSchema()
-    print("读取成功")
+    cols = cfg.save.output_cols
+    partition_col = cfg.save.partition_col
 
-    df = df.withColumn("dt", F.lit('2025-07-30'))
-    df.show()
-    print("数据集show")
-
-    delete_sql = f"DELETE FROM ai_muslim.ai_muslim_algo_rec_recall_post_list WHERE dt = '2025-07-30' "
-    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql, use_port=use_port)
-    print("写入成功")
+    log.logger.info(f"finish collect data! start insert into `{to}` ")
+    conn, _ = hive_util.get_connection()
+    data_loader._save_by_batch(pdf, to, cols, partition_col, dt, conn, batch_size=5000, logger=log.logger)
+    conn.close()
+    log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
 
 def restore_save(iteration, dt, metric_path):
@@ -458,14 +433,11 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # try:
-    #     if not args.restore:
-    #         run(args.iteration, args.dt)
-    #     else:
-    #         restore_save(args.iteration, args.dt, args.metric_path)
-    # except Exception as e:
-    #     log.logger.error(e)
-    #     gen_alarm(None, ['recall'])
-
-
-    load_and_save('recall_als_2507', '2026-01-06')
+    try:
+        if not args.restore:
+            run(args.iteration, args.dt)
+        else:
+            restore_save(args.iteration, args.dt, args.metric_path)
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'])
