@@ -103,7 +103,7 @@ class DorisHelper:
             if connection:
                 connection.close()
 
-    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200):
+    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=50000, ):
         """
         写入doris:
             1.先删除某个分区
@@ -124,6 +124,8 @@ class DorisHelper:
             .option("password", pwd) \
             .option("driver", driver) \
             .mode("append") \
+            .option("batchsize", batchsize) \
+            .option("isolationLevel", "NONE") \
             .save()
 
 
