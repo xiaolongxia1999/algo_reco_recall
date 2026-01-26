@@ -1,0 +1,152 @@
+# -*- coding: utf-8 -*-
+# ===============================================================
+#
+#    @Create Author : chengliang
+#    @Time          : 2025/6/13 09:45
+#    @Description   : spark任务常用功能
+#
+# ===============================================================
+
+import time
+from py4j.java_gateway import java_import
+
+
+class ExecuteType:
+
+    READ = 'read'
+    WRITE = 'write'
+    EXECUTE = 'execute'
+
+
+class DorisHelper:
+
+    def __init__(self, spark, props, driver_name='com.mysql.jdbc.Driver', fetchsize=1000, timeout=300):
+        self.spark = spark
+        self.props = props
+        self.driver_name = driver_name
+        self.fetchsize = fetchsize
+        self.timeout = timeout
+
+    def get_jdbc_url_and_props(self):
+        host = self.props['host']
+        port = self.props['port']
+        database = self.props['database']
+        user = self.props['user']
+        password = self.props['password']
+
+        jdbc_url = f"jdbc:mysql://{host}:{port}/{database}"
+        properties = {
+            "user": user,
+            "password": password,
+            "driver": "com.mysql.jdbc.Driver",  # mysql5.x
+            # "driver": "com.mysql.cj.jdbc.Driver", # mysql8.x+使用
+            # 性能优化参数
+            "fetchsize": f"{self.fetchsize}",
+            "queryTimeout": f"{self.timeout}",
+        }
+        return jdbc_url, properties
+
+    def doris_jdbc_read(self, query, is_table=False):
+        """
+        spark通过jdbc读取starrocks
+        :param spark(SparkSession):
+        :param query(str): 表达式，支持表、复杂查询
+        :param config(addict.Addict): 配置
+        :param is_table(bool):  是否表,当query是复杂查询时,需要为False
+        :param fetchsize: 每次获取的行数
+        :param timeout: 查询超时时间
+        :param kind: 类型: read, write, execute
+        :param partition_expr: 插入分区表达式,例如: dt='2025-12-24'
+        :return: SparkSession.DataFrame
+        """
+        jdbc_url, properties = self.get_jdbc_url_and_props()
+
+        query = query if is_table else f"({query}) as temp"
+        df = self.spark.read.jdbc(url=jdbc_url, table=query, properties=properties)
+        return df
+
+    def get_connection_from_spark(self, ):
+        jdbc_url, properties = self.get_jdbc_url_and_props()
+        # 获取 JVM 引用
+        gw = self.spark._sc._gateway
+        # 加载 MySQL 驱动类
+        gw.jvm.Class.forName(self.driver_name)
+        user = properties['user']
+        password = properties['password']
+        # 获取连接
+        conn = gw.jvm.java.sql.DriverManager.getConnection(jdbc_url, user, password)
+        return conn
+
+    def execute_sql_via_jdbc(self, sql):
+
+        conn = self.get_connection_from_spark()
+        try:
+            # 创建 Statement 并执行
+            stmt = conn.createStatement()
+            stmt.execute(sql)
+            print(f"SQL执行成功: \n{sql}")
+            stmt.close()
+        finally:
+            conn.close()
+
+    def doris_jdbc_write(self, df, save_table, delete_sql=None):
+        """
+        写入doris:
+            1.先删除某个分区
+            2.再追加到表中
+        :param df(pyspark.DataFrame): 数据
+        :param delete_sql(str): 删除某个分区表
+        :return:
+        """
+        jdbc_url, properties = self.get_jdbc_url_and_props()
+        if delete_sql:
+            self.execute_sql_via_jdbc(delete_sql)
+        user, pwd = properties['user'], properties['password']
+        df.write.format("jdbc") \
+            .option("url", jdbc_url) \
+            .option("dbtable", save_table) \
+            .option("user", user) \
+            .option("password", pwd) \
+            .mode("append") \
+            .save()
+
+
+
+def write_hive_by_jdbc(df, table, props, partition_expr=None, logger=None):
+    # 创建JDBC连接
+    spark = df.sparkSession
+    java_import(spark._jvm, "java.sql.DriverManager")
+
+    # 加载Hive JDBC驱动
+    spark._jvm.Class.forName( props['driver'])
+    jdbc_url = props['jdbc_url']
+
+    temp_view_name = "temp_data_" + str(int(time.time() * 1000))
+    df.createOrReplaceTempView(temp_view_name)
+    logger.info(f"创建临时视图: {temp_view_name}")
+    # 建立连接
+    conn = spark._jvm.DriverManager.getConnection(
+        jdbc_url,
+        props["username"],
+        props["password"]
+    )
+    stmt = conn.createStatement()
+
+    # 构建Hive SQL
+    # 使用INSERT OVERWRITE覆盖指定分区
+    partition_expr = f'PARTITION({partition_expr})' if partition_expr else ''
+
+    sql = f"""
+        INSERT OVERWRITE TABLE {table}
+        {partition_expr}
+        SELECT * FROM {temp_view_name}
+    """
+    logger.info(f"执行Hive SQL: {sql}")
+
+    # 执行SQL
+    stmt.execute(sql)
+    logger.info(f"数据成功写入Hive分区 {partition_expr}")
+
+    # 5. 清理临时视图
+    spark.catalog.dropTempView(temp_view_name)
+    logger.info(f"已清理临时视图: {temp_view_name}")

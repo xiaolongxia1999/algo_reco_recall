@@ -13,6 +13,7 @@ hive:
   jdbc_url: jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000
   username: backend_prod_ai
   password: Vrckhs_I2eW8__qa
+  driver: 'com.mysql.jdbc.Driver'
   configuration:
     'hive.exec.dynamic.partition.mode': 'nonstrict'
     'hive.optimize.sort.dynamic.partition': 'true'
@@ -23,3 +24,16 @@ hive:
 dingding:
   access_token: 249f9b45249a6b93aba9b34a5cf49227ae81b79b5d397372d5361f1e7d7c8366
   secret: SEC1492febd09b1ead86f598117123a822773a51c6885d02c48d81e13cbc59f414a
+
+hdfs:
+  host: 172.28.22.85
+  port: 18082
+  user: 'demo'
+  password: 'demo123'
+
+doris:
+  host: 'nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com'
+  port: 3030
+  user: 'ai_cl_muslim_doris_offline_ro'
+  password: 'or_2d_tG0wtNhgW_'
+  database: 'muslim.ai_muslim'

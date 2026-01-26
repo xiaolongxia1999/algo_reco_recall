@@ -14,8 +14,9 @@ from utils import common_util
 from utils.time_util import timing
 
 
-def get_connection():
-    path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
+def get_connection(path=None):
+    if not path:
+        path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
     hive_props = common_util.read_yml_as_dict(path).hive
 
     hive_props1 = parse(hive_props)

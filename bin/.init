@@ -1,0 +1,4 @@
+cd /data/chengliang/muslim_reco_recall
+conda activate muslim_recall
+
+bash bin/run_day_workflow_restore.sh recall_als_2507 2025-12-08 /data/chengliang/muslim_reco_recall/data/middle/metric/20251208021349.recall_als_2507.xlsx
