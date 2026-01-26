@@ -103,7 +103,7 @@ class DorisHelper:
             if connection:
                 connection.close()
 
-    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=50000, ):
+    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=50000, format='doris'):
         """
         写入doris:
             1.先删除某个分区
@@ -117,16 +117,27 @@ class DorisHelper:
             self.execute_doris_sql(delete_sql)
             print(f"删除当天数据成功: {delete_sql}")
         user, pwd, driver = properties['user'], properties['password'], properties['driver']
-        df.repartition(partition_num).write.format("jdbc") \
-            .option("url", jdbc_url) \
-            .option("dbtable", save_table) \
-            .option("user", user) \
-            .option("password", pwd) \
-            .option("driver", driver) \
-            .mode("append") \
-            .option("batchsize", batchsize) \
-            .option("isolationLevel", "NONE") \
-            .save()
+        host, port = properties['host'], properties['port']
+        if format == 'jdbc':
+            df.repartition(partition_num).write.format("jdbc") \
+                .option("url", jdbc_url) \
+                .option("dbtable", save_table) \
+                .option("user", user) \
+                .option("password", pwd) \
+                .option("driver", driver) \
+                .mode("append") \
+                .option("batchsize", batchsize) \
+                .option("isolationLevel", "NONE") \
+                .save()
+        elif format == 'doris':
+            df.write.format("doris") \
+                .option("doris.fenodes", f"{host}:{port}") \
+                .option("doris.table.identifier", save_table) \
+                .option("user", user) \
+                .option("password", pwd) \
+                .option("sink.batch.size", "100000") \
+                .option("sink.max-retries", "3") \
+                .save()
 
 
 def write_hive_by_jdbc(df, table, props, partition_expr=None, logger=None):
