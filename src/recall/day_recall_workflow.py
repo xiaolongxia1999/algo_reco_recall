@@ -447,8 +447,8 @@ def test_doris():
     print("读取成功")
 
 
-    delete_sql = f"DELETE FROM ai_muslim.ai_muslim_algo_rec_recall_post_list WHERE dt = '2025-07-01' "
-    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql, use_port=use_port)
+    delete_sql = f"DELETE FROM ai_muslim.ai_muslim_algo_rec_recall_post_list WHERE dt = '2025-07-30' "
+    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=None, use_port=use_port)
     print("写入成功")
 
 
