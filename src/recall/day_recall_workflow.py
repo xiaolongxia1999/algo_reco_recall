@@ -439,8 +439,9 @@ def test_doris():
     props = _read_config(read_common=True).doris
     helper = DorisHelper(spark, props)
 
+    db = 'default'
     query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 """
-    df = helper.doris_jdbc_read(query, is_table=False)
+    df = helper.doris_jdbc_read(query, is_table=False, database=db)
     df.printSchema()
     print("读取成功")
 

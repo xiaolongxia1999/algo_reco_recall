@@ -27,10 +27,11 @@ class DorisHelper:
         self.fetchsize = fetchsize
         self.timeout = timeout
 
-    def get_jdbc_url_and_props(self):
+    def get_jdbc_url_and_props(self, database=None):
         host = self.props['host']
         port = self.props['port']
-        database = self.props['database']
+        if not database:
+            database = self.props['database']
         user = self.props['user']
         password = self.props['password']
 
@@ -46,7 +47,7 @@ class DorisHelper:
         }
         return jdbc_url, properties
 
-    def doris_jdbc_read(self, query, is_table=False):
+    def doris_jdbc_read(self, query, is_table=False, database=None):
         """
         spark通过jdbc读取starrocks
         :param spark(SparkSession):
@@ -59,8 +60,9 @@ class DorisHelper:
         :param partition_expr: 插入分区表达式,例如: dt='2025-12-24'
         :return: SparkSession.DataFrame
         """
-        jdbc_url, properties = self.get_jdbc_url_and_props()
-
+        jdbc_url, properties = self.get_jdbc_url_and_props(database=database)
+        print(f"jdbc url: {jdbc_url}")
+        print(f"properties: {properties}")
         query = query if is_table else f"({query}) as temp"
         df = self.spark.read.jdbc(url=jdbc_url, table=query, properties=properties)
         return df
