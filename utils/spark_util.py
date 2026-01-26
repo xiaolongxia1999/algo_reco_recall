@@ -84,8 +84,10 @@ class DorisHelper:
 
     def execute_doris_sql(self, sql):
         connection = None
+        props = {k:v for k,v in dict(self.props).items() if k not in ['driver'] }
+
         try:
-            connection = pymysql.connect(**self.props)
+            connection = pymysql.connect(**props)
             with connection.cursor() as cursor:
                 print(f"正在执行 SQL: {sql}")
                 affected_rows = cursor.execute(sql)
