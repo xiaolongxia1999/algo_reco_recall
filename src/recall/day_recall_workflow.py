@@ -232,7 +232,7 @@ def run(iteration, dt):
 
     log.logger.info("start write hive...")
     # save(save_path, table, cfg, dt, spark)
-    load_and_save(iteration, '2026-01-09')
+    load_and_save(iteration, '2026-01-08')
     # load_and_save(iteration, dt)
     log.logger.info("write hive done!")
     remove_persist()
