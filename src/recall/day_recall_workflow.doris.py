@@ -468,4 +468,4 @@ if __name__ == '__main__':
     #     gen_alarm(None, ['recall'])
 
 
-    load_and_save('recall_als_2507', '2026-01-06')
+    load_and_save('recall_als_2507', '2026-01-05')

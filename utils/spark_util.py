@@ -131,12 +131,12 @@ class DorisHelper:
                 .save()
         elif format == 'doris':
             # 必须为8030端口
-            df.write.format("doris") \
+            df.repartition(partition_num).write.format("doris") \
                 .option("doris.fenodes", f"{host}:8030") \
                 .option("doris.table.identifier", save_table) \
                 .option("user", user) \
                 .option("password", pwd) \
-                .option("sink.batch.size", "100000") \
+                .option("sink.batch.size", "10000") \
                 .option("sink.max-retries", "3") \
                 .save()
 
