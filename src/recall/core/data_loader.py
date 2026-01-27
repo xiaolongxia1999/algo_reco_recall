@@ -123,11 +123,11 @@ class HiveHelper:
                 OVERWRITE INTO TABLE {table}
                 PARTITION ({partition_col}='{dt}')
             """
-            logger.info(f"load data inpath query {query}")
+            print(f"load data inpath query {query}")
             cursor.execute(query)
             self.conn.commit()
         except Exception as e:
-            logger.info(f"faild to save hive: {e}")
+            print(f"faild to save hive: {e}")
 
     def delete(self, path):
         if os.path.exists(path):
