@@ -103,7 +103,7 @@ class DorisHelper:
             if connection:
                 connection.close()
 
-    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=50000, format='doris'):
+    def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=5000, format='doris'):
         """
         写入doris:
             1.先删除某个分区
@@ -132,7 +132,7 @@ class DorisHelper:
         elif format == 'doris':
             # 必须为8030端口
             df.repartition(partition_num).write.format("doris") \
-                .option("doris.fenodes", f"{host}:8031") \
+                .option("doris.fenodes", f"{host}:8030") \
                 .option("doris.table.identifier", save_table) \
                 .option("user", user) \
                 .option("password", pwd) \
