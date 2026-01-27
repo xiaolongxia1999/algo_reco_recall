@@ -90,6 +90,8 @@ class HiveHelper:
 
     def _save_local(self, df, local_path, delimiter=',', format='orc'):
         """保存pandas.DataFrame到本地文件"""
+        if os.path.exists(local_path):
+            os.remove(local_path)
         if format == 'orc':
             self.pandas_to_orc(df, local_path, index=False)
         elif format == 'csv':
@@ -121,6 +123,7 @@ class HiveHelper:
                 OVERWRITE INTO TABLE {table}
                 PARTITION ({partition_col}='{dt}')
             """
+            logger.info(f"load data inpath query {query}")
             cursor.execute(query)
             self.conn.commit()
         except Exception as e:
@@ -130,13 +133,13 @@ class HiveHelper:
         if os.path.exists(path):
             os.remove(path)
 
-    def save(self, pdf, table, dt, delimiter=',', logger=None):
+    def save(self, pdf, table, dt, delimiter=',', format='csv', partition_col='dt', logger=None):
 
         local_path = os.path.join(PathConfig.TMP_DIR, 'tmpfile.orc')
 
-        self._save_local(pdf, local_path, delimiter)
+        self._save_local(pdf, local_path, delimiter, format=format)
         remote_path = self.upload(local_path)
-        self.to_hive(remote_path, table, partition_col='dt', dt=dt, logger=logger)
+        self.to_hive(remote_path, table, partition_col=partition_col, dt=dt, logger=logger)
 
         self.delete(local_path)
 
@@ -297,8 +300,8 @@ def test_hive_hdfs():
     pdf = pd.DataFrame(data)
 
     dt = '2025-08-01'
-    table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
-    helper.save(pdf, table, dt, delimiter=',')
+    table = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
+    helper.save(pdf, table, dt, delimiter=',', format='csv')
 
 
 if __name__ == '__main__':
