@@ -132,7 +132,7 @@ class DorisHelper:
         elif format == 'doris':
             # 必须为8030端口
             df.repartition(partition_num).write.format("doris") \
-                .option("doris.fenodes", f"{host}:8030") \
+                .option("doris.fenodes", f"{host}:8031") \
                 .option("doris.table.identifier", save_table) \
                 .option("user", user) \
                 .option("password", pwd) \

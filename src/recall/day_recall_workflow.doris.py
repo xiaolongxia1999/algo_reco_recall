@@ -428,6 +428,7 @@ def load_and_save(iteration, dt):
     helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True, format='doris')
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
 
+
 def test_doris():
     spark = _init_spark()
     props = _read_config(read_common=True).doris
