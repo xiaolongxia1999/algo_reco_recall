@@ -401,13 +401,23 @@ def load_and_save(iteration, dt):
     output_cols = cfg.save.output_cols
     partition_col = cfg.save.partition_col
 
-    path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
-
-    df = spark.read.parquet(path)
+    # path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    # path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
+    # df = spark.read.parquet(path)
     # df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
     # log.logger.info(f"save merge data at: {path1}")
 
+    def _load():
+        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where dt='2026-01-25' and is_click=1 limit 10"
+        log.logger.info("start load data...")
+
+        doris_cfg = _read_config(read_common=True).doris
+        db = doris_cfg.database
+        helper = DorisHelper(spark, doris_cfg)
+        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
+        return input_df
+
+    df = _load()
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
     # todo: delete语句对外部表无效,有重复写入风险
@@ -415,7 +425,7 @@ def load_and_save(iteration, dt):
     # log.logger.info(f"start insert into `{to}` ")
     df = df.withColumn(partition_col, F.lit(dt))
     df1 = df.select(output_cols+[partition_col])
-    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True)
+    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True, format='doris')
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
 
 def test_doris():
