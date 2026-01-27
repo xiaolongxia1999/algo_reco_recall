@@ -143,7 +143,7 @@ class HiveHelper:
 
     def save(self, pdf, table, dt, delimiter=',', format='csv', partition_col='dt', logger=None):
 
-        local_path = os.path.join(PathConfig.TMP_DIR, 'tmpfile.orc')
+        local_path = os.path.join(PathConfig.TMP_DIR, 'tmpfile.csv')
 
         if partition_col in pdf.columns:
             pdf.drop(columns=[partition_col], inplace=True)
@@ -151,7 +151,7 @@ class HiveHelper:
         remote_path = self.upload(local_path)
         self.to_hive(remote_path, table, partition_col=partition_col, dt=dt, logger=logger)
 
-        self.delete(local_path)
+        # self.delete(local_path)
 
 def _read_data_gen(user_num, item_num, rating_num, spark=None):
     sc = spark.sparkContext
