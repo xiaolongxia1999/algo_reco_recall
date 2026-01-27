@@ -145,6 +145,8 @@ class HiveHelper:
 
         local_path = os.path.join(PathConfig.TMP_DIR, 'tmpfile.orc')
 
+        if partition_col in pdf.columns:
+            pdf.drop(columns=[partition_col], inplace=True)
         self._save_local(pdf, local_path, delimiter, format=format)
         remote_path = self.upload(local_path)
         self.to_hive(remote_path, table, partition_col=partition_col, dt=dt, logger=logger)
