@@ -432,8 +432,8 @@ def load_and_save(iteration, dt):
     # log.logger.info(f"save merge data at: {path1}")
 
     def _load():
-        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 "
-        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' "
+        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 "
+        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' "
         log.logger.info("start load data...")
 
         doris_cfg = _read_config(read_common=True).doris
@@ -450,7 +450,7 @@ def load_and_save(iteration, dt):
     # log.logger.info(f"start insert into `{to}` ")
     df = df.withColumn(partition_col, F.lit(dt))
     df1 = df.select(output_cols+[partition_col])
-    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True, format='jdbc', batchsize=5000)
+    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True, format='doris', batchsize=5000)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
 
 
