@@ -397,7 +397,8 @@ def run_eval(iteration, dt):
 def load_and_save(iteration, dt):
     spark = _init_spark()
     cfg = _read_config(iteration)
-    to = cfg.save.table
+    # to = cfg.save.table
+    to = 'muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list'
     output_cols = cfg.save.output_cols
     partition_col = cfg.save.partition_col
 
