@@ -118,12 +118,20 @@ class HiveHelper:
         """  curl -u demo:demo123 "http://172.28.22.85:18082/list?path=/" """
         cursor = self.conn.cursor()
         try:
+            # query = f"""
+            #     LOAD DATA INPATH 'http://172.28.22.85:18082{remote_path}'
+            #     OVERWRITE INTO TABLE {table}
+            #     PARTITION ({partition_col}='{dt}')
+            # """
+            # print(f"load data inpath query {query}")
+
             query = f"""
-                LOAD DATA INPATH 'http://172.28.22.85:18082{remote_path}'
+                LOAD DATA INPATH '{remote_path}'
                 OVERWRITE INTO TABLE {table}
                 PARTITION ({partition_col}='{dt}')
             """
             print(f"load data inpath query {query}")
+
             cursor.execute(query)
             self.conn.commit()
         except Exception as e:
