@@ -469,17 +469,24 @@ def test_doris_http():
     -XPUT http://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:8030/api/{tmp_db}/{tmp_tb_name}/_stream_load    
     """
 
+    print(f"cmd:\n {cmd}")
+
     ret = os.system(cmd)
     if ret != 0:
         raise ValueError(f'execute failed {ret}')
 
-    def _hive_execute(sql):
-        conn, hive_props1 = get_connection()
-        print("hive connected!")
-        cursor = conn.cursor()
-        cursor.execute(sql)
-        conn.commit()
-        print("hive commit done")
+    def _execute(sql):
+        from utils.spark_util import DorisHelper
+        from utils.common_util import read_yml_as_dict
+
+        path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
+        props = read_yml_as_dict(path)
+        spark = _init_spark()
+
+        helper = DorisHelper(spark, props)
+        helper.connect_doris(db='ai_muslim')
+        helper.execute(sql)
+        print("doris commit done")
 
     insert = f"""
         INSERT INTO {target_tb}
@@ -489,7 +496,7 @@ def test_doris_http():
     """
     print(f"insert sql:\n{insert}")
 
-    _hive_execute(insert)
+    _execute(insert)
 
 
 def test_doris():

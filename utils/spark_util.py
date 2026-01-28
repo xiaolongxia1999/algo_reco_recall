@@ -28,6 +28,31 @@ class DorisHelper:
         self.fetchsize = fetchsize
         self.timeout = timeout
 
+    def connect_doris(self, db=None):
+        import pymysql
+
+        if not db:
+            db = self.props['database']
+        conn = pymysql.connect(
+            host=self.props['host'],  # Doris FE 的 IP 地址
+            port=self.props['port'],  # Doris 查询端口 (默认为 9030)
+            user=self.props['user'],  # 你的用户名
+            password=self.props['password'],
+            database=db  # 可选：默认进入的库名
+        )
+        return conn
+
+    def execute(self, query):
+        conn = self.connect_doris()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(query)  # 建议使用参数化查询防止 SQL 注入
+                conn.commit()
+                print("doris execute success")
+        finally:
+            # 5. 关闭连接
+            conn.close()
+
     def get_jdbc_url_and_props(self, database=None, use_port=True):
         host = self.props['host']
         port = self.props['port']
