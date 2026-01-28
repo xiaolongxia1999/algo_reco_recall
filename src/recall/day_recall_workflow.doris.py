@@ -480,8 +480,10 @@ def test_doris_http():
         from utils.common_util import read_yml_as_dict
 
         path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
-        props = read_yml_as_dict(path)
+        props = read_yml_as_dict(path).doris
         spark = _init_spark()
+
+        print(f"doris props:\n{props}")
 
         helper = DorisHelper(spark, props)
         helper.connect_doris(db='ai_muslim')
