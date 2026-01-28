@@ -413,10 +413,6 @@ def test_load_data():
     df = df.drop(['dt'])
 
 
-
-
-
-
 def load_and_save(iteration, dt):
     spark = _init_spark()
     cfg = _read_config(iteration)
@@ -452,6 +448,46 @@ def load_and_save(iteration, dt):
     df1 = df.select(output_cols+[partition_col])
     helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True, format='doris', batchsize=5000)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
+
+
+def test_doris_http():
+    import os
+    from utils.hive_util import get_connection
+    path = '/root/internal_ai_muslim_algo_rec_recall_post_list.txt'
+    tmp_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
+    target_tb = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
+    dt = '2026-01-25'
+
+    tmp_db, tmp_tb = tmp_tb.split(',')
+
+    cmd = f"""
+    curl --location-trusted -u ai_cl_doris_offline_v2601:vd__s0isfoZe_1DT \
+    -H "label:load_recall_$(date +%s)" \
+    -H "column_separator:," \
+    -H "columns: user_id, post_list, recall_partition, create_time, update_time, dt" \
+    -T {path} \
+    -XPUT http://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:8030/api/{tmp_db}/{tmp_tb}/_stream_load    
+    """
+
+    ret = os.system(cmd)
+    if ret != 0:
+        raise ValueError(f'execute failed {ret}')
+
+    def _hive_execute(sql):
+        conn, hive_props1 = get_connection()
+        print("hive connected!")
+        cursor = conn.cursor()
+        cursor.execute(sql)
+        conn.commit()
+        print("hive commit done")
+
+    insert = f"""
+        INSERT INTO muslim.{target_tb}
+        SELECT user_id,post_list,recall_partition, create_time,update_time,dt 
+        FROM   {tmp_tb}
+        WHERE  dt='{dt}'   
+    """
+    _hive_execute(insert)
 
 
 def test_doris():
@@ -504,4 +540,6 @@ if __name__ == '__main__':
     #     gen_alarm(None, ['recall'])
 
 
-    load_and_save('recall_als_2507', '2026-01-03')
+    # load_and_save('recall_als_2507', '2026-01-03')
+
+    test_doris_http()
