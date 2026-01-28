@@ -453,12 +453,12 @@ def load_and_save(iteration, dt):
 def test_doris_http():
     import os
     from utils.hive_util import get_connection
-    path = '/root/internal_ai_muslim_algo_rec_recall_post_list.txt'
+    path = '/tmp/internal_ai_muslim_algo_rec_recall_post_list.txt'
     tmp_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
     target_tb = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
     dt = '2026-01-25'
 
-    tmp_db, tmp_tb = tmp_tb.split(',')
+    tmp_db, tmp_tb = tmp_tb.split('.')
 
     cmd = f"""
     curl --location-trusted -u ai_cl_doris_offline_v2601:vd__s0isfoZe_1DT \
@@ -482,11 +482,13 @@ def test_doris_http():
         print("hive commit done")
 
     insert = f"""
-        INSERT INTO muslim.{target_tb}
+        INSERT INTO {target_tb}
         SELECT user_id,post_list,recall_partition, create_time,update_time,dt 
         FROM   {tmp_tb}
         WHERE  dt='{dt}'   
     """
+    print(f"insert sql:\n{insert}")
+
     _hive_execute(insert)
 
 
