@@ -458,7 +458,7 @@ def test_doris_http():
     target_tb = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
     dt = '2026-01-25'
 
-    tmp_db, tmp_tb = tmp_tb.split('.')
+    tmp_db, tmp_tb_name = tmp_tb.split('.')
 
     cmd = f"""
     curl --location-trusted -u ai_cl_doris_offline_v2601:vd__s0isfoZe_1DT \
@@ -466,7 +466,7 @@ def test_doris_http():
     -H "column_separator:," \
     -H "columns: user_id, post_list, recall_partition, create_time, update_time, dt" \
     -T {path} \
-    -XPUT http://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:8030/api/{tmp_db}/{tmp_tb}/_stream_load    
+    -XPUT http://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:8030/api/{tmp_db}/{tmp_tb_name}/_stream_load    
     """
 
     ret = os.system(cmd)
