@@ -127,13 +127,13 @@ WHERE dt='{DT}';
     )
 
 
-def count_rows(props, msg):
-    sql = "select count(1) c from tmp_ai.ai_muslim_algo_rec_recall_post_list_v1"
+def count_rows(props, tb, msg):
+    sql = f"select count(1) c from {tb}"
     from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
     conn = get_mysql_db_connector('tmp_ai', **props)
     pdf = to_pandas_with_chunks(sql, conn=conn)
     rows = pdf.iloc[0,0]
-    print(f"[{msg}],fetched rows: {rows}, pdf: {pdf}")
+    print(f"[{msg}], tb: {tb}, {rows} rows, pdf: {pdf}")
     return rows
 
 
@@ -180,7 +180,8 @@ def main():
         'user': USER,
         'password': PASSWORD,
     }
-    count_rows(props, 'before')
+    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', 'before')
+    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', 'before')
 
 
     # 2) 执行 SQL
@@ -199,7 +200,8 @@ WHERE dt='{DT}';
         sql=sql,
     )
 
-    count_rows(props, 'after')
+    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', 'after')
+    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', 'after')
 
 
 if __name__ == "__main__":
