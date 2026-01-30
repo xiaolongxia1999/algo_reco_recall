@@ -71,6 +71,7 @@ def doris_exec_sql(host: str, port: int, user: str, password: str, sql: str):
         with conn.cursor() as cur:
             cur.execute(sql)
             print("SQL executed, affected rows:", cur.rowcount)
+            conn.commit()
     finally:
         conn.close()
 
