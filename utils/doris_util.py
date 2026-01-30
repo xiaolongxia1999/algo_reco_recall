@@ -91,7 +91,7 @@ def doris_stream_load():
     # TABLE = "ai_muslim_algo_rec_recall_post_list_txt"
 
     from conf.system import PathConfig
-    FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris.csv')
+    FILE_PATH = os.path.join(PathConfig.DATA_DIR, 'test_doris.csv')
 
     # Doris MySQL 端口通常 9030（如不同请改）
     DORIS_MYSQL_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
@@ -125,6 +125,14 @@ WHERE dt='{DT}';
         password=PASSWORD,
         sql=sql,
     )
+
+
+def count_rows(props, msg):
+    sql = "select count(1) c from tmp_ai.ai_muslim_algo_rec_recall_post_list_v1"
+    from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
+    conn = get_mysql_db_connector('tmp_ai', **props)
+    pdf = to_pandas_with_chunks(sql, conn=conn)
+    print(f"[{msg}],fetched rows: {pdf.shape[0]}")
 
 
 def main():
@@ -162,6 +170,17 @@ def main():
         file_path=FILE_PATH,
     )
 
+
+    # cl:查看(数据量,后续去除)
+    props = {
+        'host': DORIS_MYSQL_HOST,
+        'port': DORIS_MYSQL_PORT,
+        'user': USER,
+        'password': PASSWORD,
+    }
+    count_rows(props, 'before')
+
+
     # 2) 执行 SQL
     sql = f"""
 INSERT INTO muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
@@ -177,6 +196,8 @@ WHERE dt='{DT}';
         password=PASSWORD,
         sql=sql,
     )
+
+    count_rows(props, 'after')
 
 
 if __name__ == "__main__":
