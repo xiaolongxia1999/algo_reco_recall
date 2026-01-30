@@ -154,6 +154,7 @@ def main():
 
     from conf.system import PathConfig
     FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris.csv')
+    print(f'stream upload path: {FILE_PATH}')
 
     # Doris MySQL 端口通常 9030（如不同请改）
     DORIS_MYSQL_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
