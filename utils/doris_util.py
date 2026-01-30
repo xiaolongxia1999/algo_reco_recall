@@ -133,7 +133,7 @@ def count_rows(props, msg):
     conn = get_mysql_db_connector('tmp_ai', **props)
     pdf = to_pandas_with_chunks(sql, conn=conn)
     rows = pdf.iloc[0,0]
-    print(f"[{msg}],fetched rows: {rows}")
+    print(f"[{msg}],fetched rows: {rows}, pdf: {pdf}")
     return rows
 
 
