@@ -453,7 +453,8 @@ def load_and_save(iteration, dt):
 def test_doris_http():
     import os
     from utils.hive_util import get_connection
-    path = '/tmp/internal_ai_muslim_algo_rec_recall_post_list.txt'
+    # path = '/tmp/internal_ai_muslim_algo_rec_recall_post_list.txt'
+    path = '/data/chengliang/muslim_reco_recall/data/test_doris.csv'
     tmp_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
     target_tb = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
     dt = '2026-01-25'
