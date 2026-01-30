@@ -129,8 +129,8 @@ WHERE dt='{DT}';
     )
 
 
-def count_rows(props, tb, msg):
-    sql = f"select count(1) c from {tb}"
+def count_rows(props, tb, dt, msg):
+    sql = f"select count(1) c from {tb} where dt= '{dt}' "
     from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
     conn = get_mysql_db_connector('tmp_ai', **props)
     pdf = to_pandas_with_chunks(sql, conn=conn)
@@ -183,8 +183,8 @@ def main():
         'user': USER,
         'password': PASSWORD,
     }
-    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', 'before')
-    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', 'before')
+    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', DT, 'before')
+    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT, 'before')
 
 
     # 2) 执行 SQL
@@ -203,8 +203,8 @@ WHERE dt='{DT}';
         sql=sql,
     )
 
-    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', 'after')
-    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', 'after')
+    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', DT,'after')
+    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT,'after')
 
 
 if __name__ == "__main__":
