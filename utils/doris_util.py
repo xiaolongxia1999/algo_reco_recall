@@ -75,7 +75,7 @@ def doris_exec_sql(host: str, port: int, user: str, password: str, sql: str):
         conn.close()
 
 
-def main():
+def doris_stream_load():
     # --------- 按你的环境修改 ---------
     FE_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
     FE_HTTP_PORT = 8030
@@ -98,6 +98,58 @@ def main():
     DORIS_MYSQL_PORT = 3030
 
     DT = "2026-01-25"
+
+    # 1) 直接调用 curl 执行 stream load
+    run_curl_stream_load(
+        user=USER,
+        password=PASSWORD,
+        fe_host=FE_HOST,
+        fe_port=FE_HTTP_PORT,
+        db=DB,
+        table=TABLE,
+        file_path=FILE_PATH,
+    )
+
+    # 2) 执行 SQL
+    sql = f"""
+INSERT INTO muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
+SELECT user_id, post_list, recall_partition, create_time, update_time, dt
+FROM tmp_ai.ai_muslim_algo_rec_recall_post_list_v1
+WHERE dt='{DT}';
+""".strip()
+
+    doris_exec_sql(
+        host=DORIS_MYSQL_HOST,
+        port=DORIS_MYSQL_PORT,
+        user=USER,
+        password=PASSWORD,
+        sql=sql,
+    )
+
+
+def main():
+    # --------- 按你的环境修改 ---------
+    FE_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
+    FE_HTTP_PORT = 8030
+    USER = "ai_cl_doris_offline_v2601"
+    PASSWORD = "vd__s0isfoZe_1DT"
+
+    DB = "tmp_ai"
+    TABLE = "ai_muslim_algo_rec_recall_post_list_v1"
+
+    # FILE_PATH = "/root/chenbingxin/internal_ai_muslim_algo_rec_recall_post_list.txt"
+
+    # DB = "ai_muslim"
+    # TABLE = "ai_muslim_algo_rec_recall_post_list_txt"
+
+    from conf.system import PathConfig
+    FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris.csv')
+
+    # Doris MySQL 端口通常 9030（如不同请改）
+    DORIS_MYSQL_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
+    DORIS_MYSQL_PORT = 3030
+
+    DT = "2026-01-26"
 
     # 1) 直接调用 curl 执行 stream load
     run_curl_stream_load(

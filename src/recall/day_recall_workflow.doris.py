@@ -501,6 +501,22 @@ def test_doris_http():
 
     _execute(insert)
 
+    # 2) 执行 SQL
+    sql = f"""
+INSERT INTO muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
+SELECT user_id, post_list, recall_partition, create_time, update_time, dt
+FROM tmp_ai.ai_muslim_algo_rec_recall_post_list_v1
+WHERE dt='{DT}';
+""".strip()
+
+    doris_exec_sql(
+        host=DORIS_MYSQL_HOST,
+        port=DORIS_MYSQL_PORT,
+        user=USER,
+        password=PASSWORD,
+        sql=sql,
+    )
+
 
 def test_doris():
     spark = _init_spark()
