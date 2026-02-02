@@ -27,12 +27,6 @@ def run_curl_stream_load(
     label = f"load_recall_{int(time.time())}"
     url = f"http://{fe_host}:{fe_port}/api/{db}/{table}/_stream_load"
 
-    - user_id
-    - post_list
-    - recall_partition
-    - create_time
-    - update_time
-
     cmd = [
         "curl",
         "--location-trusted",
