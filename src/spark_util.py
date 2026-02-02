@@ -25,7 +25,7 @@ def _init_spark():
              .config("spark.memory.fraction", "0.8")
              .config("spark.memory.storageFraction", "0.3")
              .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
-             .config("spark.kryoserializer.buffer.max", "512m")
+             .config("spark.kryoserializer.buffer.max", "1024m")
              .config("hive.server2.protocol.version", "V5")
              .config("spark.driver.extraJavaOptions", "-Xss8m")
              .config("spark.executor.extraJavaOptions", "-Xss8m")
