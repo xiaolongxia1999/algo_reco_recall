@@ -445,11 +445,10 @@ def load_and_save(iteration, dt):
     helper = DorisHelper(spark, doris_cfg)
     df = df.withColumn(partition_col, F.lit(dt))
 
-    for col in ['create_time', 'update_time']:
-        df = df.withColumn(col,
-                           F.date_format(F.col(col), "yyyy-MM-dd H:mm")
-                           )
-
+    # for col in ['create_time', 'update_time']:
+    #     df = df.withColumn(col,
+    #                        F.date_format(F.col(col), "yyyy-MM-dd H:mm")
+    #                        )
 
     df1 = df.select(output_cols+[partition_col])
     df1 = df1.fillna('', subset=df1.columns)

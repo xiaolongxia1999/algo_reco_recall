@@ -27,15 +27,21 @@ def run_curl_stream_load(
     label = f"load_recall_{int(time.time())}"
     url = f"http://{fe_host}:{fe_port}/api/{db}/{table}/_stream_load"
 
+    - user_id
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+
     cmd = [
         "curl",
         "--location-trusted",
         "-u", f"{user}:{password}",
         "-H", f"label:{label}",
         "-H", "column_separator:,",
-        "-H", "columns: user_id, post_list, recall_partition, create_time=strftime(create_time, '%Y-%m-%d %H:%i'), update_time=strftime(update_time, '%Y-%m-%d %H:%i'), dt",
-        # "-H", "columns: user_id, post_list, recall_partition, create_time, update_time, dt",
-        # "-H", "trim_double_quotes:true",
+        # "-H", "columns: user_id, post_list, recall_partition, create_time=str_to_date(create_time, '%Y-%m-%d %H:%i'), update_time=str_to_date(update_time, '%Y-%m-%d %H:%i'), dt",
+        "-H", "columns: user_id, post_list, recall_partition, create_time, update_time, dt",
+        "-H", "trim_double_quotes:true",
         # "-H", "max_filter_ratio:0.001",
         "-T", file_path,
         "-X", "PUT",
