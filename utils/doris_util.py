@@ -260,7 +260,7 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
 
 
     clean_temp_table(middle_tb, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
-    clean_temp_table(TARGET_MIDDLE_TB, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
+    # clean_temp_table(TARGET_MIDDLE_TB, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
 
     # 0):查看数据量
     props = {
