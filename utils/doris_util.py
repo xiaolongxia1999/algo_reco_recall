@@ -130,7 +130,8 @@ WHERE dt='{DT}';
 
 
 def count_rows(props, tb, dt, msg):
-    sql = f"select count(1) c from {tb} where dt= '{dt}' "
+    # sql = f"select count(1) c from {tb} where dt= '{dt}' "
+    sql = f"select count(1) c from {tb}  "
     from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
     conn = get_mysql_db_connector('tmp_ai', **props)
     pdf = to_pandas_with_chunks(sql, conn=conn)

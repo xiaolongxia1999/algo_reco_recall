@@ -1,0 +1,1 @@
+head -n 2 test_doris1.csv > test_doris.csv && sed -n '2p' test_doris1.csv | seq 2000000 | xargs -I {} echo "$(sed -n '2p' test_doris1.csv)" >> test_doris.csv
