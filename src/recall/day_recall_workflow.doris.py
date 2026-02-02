@@ -427,8 +427,8 @@ def load_and_save(iteration, dt):
     # log.logger.info(f"save merge data at: {path1}")
 
     def _load():
-        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 "
-        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' "
+        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 "
+        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' "
         log.logger.info("start load data...")
 
         doris_cfg = _read_config(read_common=True).doris
@@ -498,4 +498,4 @@ if __name__ == '__main__':
     #     log.logger.error(e)
     #     gen_alarm(None, ['recall'])
 
-    load_and_save('recall_als_2507', '2026-01-02')
+    load_and_save('recall_als_2507', '2026-01-01')
