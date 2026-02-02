@@ -144,6 +144,20 @@ def count_rows(props, tb, dt, msg):
     return rows
 
 
+def gen_data():
+    size = 10000
+    import pandas as pd
+    import numpy as np
+    line = """32926381,H4sIAH98dWkC/0WQwW1FMQgEW4n+OUTGgIF0gwE3EaX3WIr0/mUvjHbE/rwSd6vkAF1NwPPGdp2A7ataOiPW6/sDv8bnx2srucgkICYGXgMhNgloIs4cfCzygbuO1bCGnlbAXhP2WAsE1zVkmmY88DJp92mgvi9M7uDdBbKCZp17HOeBp2Hn9uudsoHzKLjygdHJVt1M9m7G4StxKszj90FSA0tLaKmdasvZ+4HDKZ2KwOsG60lwngyO20p3o4Y98NiMQksgQ+xO5wZRY14HGl+Fl453M4tLGMNOFmCmgMgtQLsieSAP3u+di0bs5VBqtxmzINAOiAUfPYQX/4d//wCWjkyLwgEAAA==,node2vec,2026-01-25 2:13,2026-01-25 2:13,2026-01-25"""
+    b = [[i.strip() for i in line.split(',')]] * size
+    pdf = pd.DataFrame(b, columns=list('ABCDEF'))
+
+    pdf['A'] = [str(i) for i in np.random.randint(1, high=100000000,size=pdf.shape[0], dtype=int).tolist()]
+    FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv')
+    pdf.to_csv(FILE_PATH, index=False, header=False)
+    print(f"gen done: {FILE_PATH}")
+
+
 def main():
     # --------- 按你的环境修改 ---------
     FE_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
@@ -160,7 +174,7 @@ def main():
     # TABLE = "ai_muslim_algo_rec_recall_post_list_txt"
 
     from conf.system import PathConfig
-    FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris.csv')
+    FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv')
     print(f'stream upload path: {FILE_PATH}')
 
     # Doris MySQL 端口通常 9030（如不同请改）
@@ -181,6 +195,8 @@ def main():
     )
 
 
+    import time
+    time.sleep(20)
     # cl:查看(数据量,后续去除)
     props = {
         'host': DORIS_MYSQL_HOST,
@@ -213,4 +229,7 @@ WHERE dt='{DT}';
 
 
 if __name__ == "__main__":
+
+    gen_data()
+
     main()
