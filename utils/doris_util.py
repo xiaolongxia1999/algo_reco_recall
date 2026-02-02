@@ -137,6 +137,10 @@ def count_rows(props, tb, dt, msg):
     pdf = to_pandas_with_chunks(sql, conn=conn)
     rows = pdf.iloc[0,0]
     print(f"[{msg}], tb: {tb}, {rows} rows, pdf: {pdf}")
+
+    sql1 = f"select * from {tb} limit 1000 "
+    pdf1 = to_pandas_with_chunks(sql1, conn=conn)
+    print(f"pdf1: {pdf1.shape[0]} rows:\n{pdf1.head(20)}")
     return rows
 
 
