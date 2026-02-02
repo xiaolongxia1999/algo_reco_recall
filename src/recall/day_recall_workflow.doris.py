@@ -451,7 +451,7 @@ def load_and_save(iteration, dt):
     #                        )
 
     df1 = df.select(output_cols+[partition_col])
-    df1 = df1.fillna('', subset=df1.columns)
+    # df1 = df1.fillna('', subset=df1.columns)
 
     helper.doris_write_stream_load(df1, dt, to)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")

@@ -143,7 +143,19 @@ class DorisHelper:
         # 3. Polars 读取整个目录
         # Polars 能够并行扫描所有生成的 .parquet 文件，效率极高
         pl_df = pl.read_parquet(f"{temp_parquet_dir}/*.parquet")
-        pl_df.write_csv(save_path, separator=",", include_header=False)
+        pl_df.write_csv(save_path, separator=",", include_header=False,
+                        line_terminator="\n",  # 确保使用 \n 换行
+                        quote_char='"',  # 使用双引号包裹字段
+                        # 处理特殊值
+                        null_value="",  # NULL 值处理
+                        # 日期时间格式
+                        date_format="%Y-%m-%d",
+                        datetime_format="%Y-%m-%d %H:%M:%S",
+                        time_format="%H:%M:%S",
+                        # 其他配置
+                        float_precision=6,  # 浮点数精度
+                        include_bom=False,  # 不要 BOM
+                        )
         print(f"plf save size: {pl_df.shape[0]}")
 
         if not middle_tb:
