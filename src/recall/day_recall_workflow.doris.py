@@ -428,8 +428,8 @@ def load_and_save(iteration, dt):
     # log.logger.info(f"save merge data at: {path1}")
 
     def _load():
-        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 "
-        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' "
+        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 "
+        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' "
         log.logger.info("start load data...")
 
         doris_cfg = _read_config(read_common=True).doris
@@ -444,10 +444,17 @@ def load_and_save(iteration, dt):
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
     df = df.withColumn(partition_col, F.lit(dt))
+
+    for col in ['create_time', 'update_time']:
+        df = df.withColumn(col,
+                           F.date_format(F.col(col), "yyyy-MM-dd H:mm")
+                           )
+
+
     df1 = df.select(output_cols+[partition_col])
     df1 = df1.fillna('', subset=df1.columns)
 
-    helper.doris_write_stream_load(df, dt, to)
+    helper.doris_write_stream_load(df1, dt, to)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
 
 
