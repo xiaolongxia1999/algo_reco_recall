@@ -135,7 +135,7 @@ class DorisHelper:
         import polars as pl
         from utils.doris_util import run
 
-        pdf = df.to_pandas()
+        pdf = df.toPandas()
         pl_df = pl.from_pandas(pdf)
         save_path = os.path.join(PathConfig.TMP_DIR, 'save_polars.csv')
         pl_df.write_csv(save_path, separator=",", include_header=False)

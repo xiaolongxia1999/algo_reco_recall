@@ -158,7 +158,7 @@ def gen_data():
 
 
 def clean_temp_table(tb, host, port, user, password):
-    sql = f""" truncate {tb} """
+    sql = f""" truncate table {tb} """
     doris_exec_sql(
         host=host,
         port=port,
