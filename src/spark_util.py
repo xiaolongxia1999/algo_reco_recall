@@ -29,11 +29,13 @@ def _init_spark():
              .config("hive.server2.protocol.version", "V5")
              .config("spark.driver.extraJavaOptions", "-Xss8m")
              .config("spark.executor.extraJavaOptions", "-Xss8m")
-             .config("spark.sql.parquet.compression.codec", "lz4")
+             .config("spark.sql.parquet.compression.codec", "none")
              .config("spark.driver.maxResultSize", "2g")
              .config("spark.sql.adaptive.enabled", "true")
              .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
              .enableHiveSupport().getOrCreate())
+
+    # .config("spark.sql.parquet.compression.codec", "lz4")
 
     spark.sparkContext.setLogLevel("INFO")
     return spark
