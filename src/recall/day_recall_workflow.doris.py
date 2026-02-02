@@ -13,6 +13,7 @@ import shutil
 import numpy as np
 import pandas as pd
 import polars as pl
+import pyspark.sql
 from pyspark.sql import functions as F
 
 from spark_util import _init_spark
@@ -444,6 +445,7 @@ def load_and_save(iteration, dt):
     helper = DorisHelper(spark, doris_cfg)
     df = df.withColumn(partition_col, F.lit(dt))
     df1 = df.select(output_cols+[partition_col])
+    df1 = df1.fillna('', subset=df1.columns)
 
     helper.doris_write_stream_load(df, dt, to)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
