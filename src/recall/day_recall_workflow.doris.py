@@ -416,8 +416,7 @@ def test_load_data():
 def load_and_save(iteration, dt):
     spark = _init_spark()
     cfg = _read_config(iteration)
-    # to = cfg.save.table
-    to = 'muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list'
+    to = cfg.save.middle_target_table
     output_cols = cfg.save.output_cols
     partition_col = cfg.save.partition_col
 
@@ -439,83 +438,15 @@ def load_and_save(iteration, dt):
         return input_df
 
     df = _load()
+    log.logger.info(f"load data done!")
+
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
-    # todo: delete语句对外部表无效,有重复写入风险
-    # delete_sql = f"DELETE FROM {to} WHERE dt = '{dt}'"
-    # log.logger.info(f"start insert into `{to}` ")
     df = df.withColumn(partition_col, F.lit(dt))
     df1 = df.select(output_cols+[partition_col])
-    helper.doris_jdbc_write(df1, save_table=to, delete_sql=None, use_port=True, format='doris', batchsize=5000)
+
+    helper.doris_write_stream_load(df, dt, to)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
-
-
-def test_doris_http():
-    import os
-    from utils.hive_util import get_connection
-    # path = '/tmp/internal_ai_muslim_algo_rec_recall_post_list.txt'
-    path = '/data/chengliang/muslim_reco_recall/data/test_doris.csv'
-    tmp_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
-    target_tb = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
-    dt = '2026-01-25'
-
-    tmp_db, tmp_tb_name = tmp_tb.split('.')
-
-    cmd = f"""
-    curl --location-trusted -u ai_cl_doris_offline_v2601:vd__s0isfoZe_1DT \
-    -H "label:load_recall_$(date +%s)" \
-    -H "column_separator:," \
-    -H "columns: user_id, post_list, recall_partition, create_time, update_time, dt" \
-    -T {path} \
-    -XPUT http://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:8030/api/{tmp_db}/{tmp_tb_name}/_stream_load    
-    """
-
-    print(f"cmd:\n {cmd}")
-
-    ret = os.system(cmd)
-    if ret != 0:
-        raise ValueError(f'execute failed {ret}')
-
-    def _execute(sql):
-        from utils.spark_util import DorisHelper
-        from utils.common_util import read_yml_as_dict
-
-        path = os.path.join(PathConfig.CONF_DIR, 'common.yaml')
-        props = read_yml_as_dict(path).doris
-        spark = _init_spark()
-
-        print(f"doris props:\n{props}")
-
-        helper = DorisHelper(spark, props)
-        helper.connect_doris(db='ai_muslim')
-        helper.execute(sql)
-        print("doris commit done")
-
-    insert = f"""
-        INSERT INTO {target_tb}
-        SELECT user_id,post_list,recall_partition, create_time,update_time,dt 
-        FROM   {tmp_tb}
-        WHERE  dt='{dt}'   
-    """
-    print(f"insert sql:\n{insert}")
-
-    _execute(insert)
-
-    # 2) 执行 SQL
-    sql = f"""
-INSERT INTO muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
-SELECT user_id, post_list, recall_partition, create_time, update_time, dt
-FROM tmp_ai.ai_muslim_algo_rec_recall_post_list_v1
-WHERE dt='{DT}';
-""".strip()
-
-    doris_exec_sql(
-        host=DORIS_MYSQL_HOST,
-        port=DORIS_MYSQL_PORT,
-        user=USER,
-        password=PASSWORD,
-        sql=sql,
-    )
 
 
 def test_doris():
@@ -567,7 +498,4 @@ if __name__ == '__main__':
     #     log.logger.error(e)
     #     gen_alarm(None, ['recall'])
 
-
-    # load_and_save('recall_als_2507', '2026-01-03')
-
-    test_doris_http()
+    load_and_save('recall_als_2507', '2026-01-02')

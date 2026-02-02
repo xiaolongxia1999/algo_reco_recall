@@ -92,7 +92,6 @@ def doris_stream_load():
     # DB = "ai_muslim"
     # TABLE = "ai_muslim_algo_rec_recall_post_list_txt"
 
-    from conf.system import PathConfig
     FILE_PATH = os.path.join(PathConfig.DATA_DIR, 'test_doris.csv')
 
     # Doris MySQL 端口通常 9030（如不同请改）
@@ -158,30 +157,120 @@ def gen_data():
     print(f"gen done: {FILE_PATH}")
 
 
-def main():
+def clean_temp_table(tb, host, port, user, password):
+    sql = f""" truncate {tb} """
+    doris_exec_sql(
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        sql=sql,
+    )
+    print(f"truncate {tb} done!")
+
+
+# def main():
+#     # --------- 按你的环境修改 ---------
+#     FE_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
+#     FE_HTTP_PORT = 8030
+#     USER = "ai_cl_doris_offline_v2601"
+#     PASSWORD = "vd__s0isfoZe_1DT"
+#
+#     DB = "tmp_ai"
+#     TABLE = "ai_muslim_algo_rec_recall_post_list_v1"
+#
+#     # FILE_PATH = "/root/chenbingxin/internal_ai_muslim_algo_rec_recall_post_list.txt"
+#
+#     # DB = "ai_muslim"
+#     # TABLE = "ai_muslim_algo_rec_recall_post_list_txt"
+#
+#     from conf.system import PathConfig
+#     FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv')
+#     print(f'stream upload path: {FILE_PATH}')
+#
+#     # Doris MySQL 端口通常 9030（如不同请改）
+#     DORIS_MYSQL_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
+#     DORIS_MYSQL_PORT = 3030
+#
+#     DT = "2026-01-26"
+#
+#     # 1) 直接调用 curl 执行 stream load
+#     run_curl_stream_load(
+#         user=USER,
+#         password=PASSWORD,
+#         fe_host=FE_HOST,
+#         fe_port=FE_HTTP_PORT,
+#         db=DB,
+#         table=TABLE,
+#         file_path=FILE_PATH,
+#     )
+#
+#
+#
+#     import time
+#     time.sleep(20)
+#     # cl:查看(数据量,后续去除)
+#     props = {
+#         'host': DORIS_MYSQL_HOST,
+#         'port': DORIS_MYSQL_PORT,
+#         'user': USER,
+#         'password': PASSWORD,
+#     }
+#     count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', DT, 'before')
+#     count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT, 'before')
+#
+#
+#     # 2) 执行 SQL
+#     sql = f"""
+# INSERT INTO muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
+# SELECT user_id, post_list, recall_partition, create_time, update_time, dt
+# FROM tmp_ai.ai_muslim_algo_rec_recall_post_list_v1
+# WHERE dt='{DT}';
+# """.strip()
+#
+#     doris_exec_sql(
+#         host=DORIS_MYSQL_HOST,
+#         port=DORIS_MYSQL_PORT,
+#         user=USER,
+#         password=PASSWORD,
+#         sql=sql,
+#     )
+#
+#     count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', DT,'after')
+#     count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT,'after')
+
+
+def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
     # --------- 按你的环境修改 ---------
     FE_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
     FE_HTTP_PORT = 8030
     USER = "ai_cl_doris_offline_v2601"
     PASSWORD = "vd__s0isfoZe_1DT"
 
-    DB = "tmp_ai"
-    TABLE = "ai_muslim_algo_rec_recall_post_list_v1"
-
-    # FILE_PATH = "/root/chenbingxin/internal_ai_muslim_algo_rec_recall_post_list.txt"
-
-    # DB = "ai_muslim"
-    # TABLE = "ai_muslim_algo_rec_recall_post_list_txt"
-
-    from conf.system import PathConfig
-    FILE_PATH =  os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv')
-    print(f'stream upload path: {FILE_PATH}')
-
     # Doris MySQL 端口通常 9030（如不同请改）
     DORIS_MYSQL_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
     DORIS_MYSQL_PORT = 3030
 
-    DT = "2026-01-26"
+    # middle_tb = "tmp_ai.ai_muslim_algo_rec_recall_post_list_v1"
+    # TARGET_MIDDLE_TB = 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list'
+
+    DB, TABLE = middle_tb.split('.')
+
+    print(f'stream upload path: {FILE_PATH}')
+
+
+    clean_temp_table(middle_tb, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
+    clean_temp_table(TARGET_MIDDLE_TB, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
+
+    # 0):查看数据量
+    props = {
+        'host': DORIS_MYSQL_HOST,
+        'port': DORIS_MYSQL_PORT,
+        'user': USER,
+        'password': PASSWORD,
+    }
+    count_rows(props, middle_tb, dt, 'before')
+    count_rows(props, TARGET_MIDDLE_TB, dt, 'before')
 
     # 1) 直接调用 curl 执行 stream load
     run_curl_stream_load(
@@ -194,27 +283,16 @@ def main():
         file_path=FILE_PATH,
     )
 
-
     import time
-    time.sleep(20)
-    # cl:查看(数据量,后续去除)
-    props = {
-        'host': DORIS_MYSQL_HOST,
-        'port': DORIS_MYSQL_PORT,
-        'user': USER,
-        'password': PASSWORD,
-    }
-    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', DT, 'before')
-    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT, 'before')
-
+    time.sleep(10)
 
     # 2) 执行 SQL
     sql = f"""
-INSERT INTO muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
-SELECT user_id, post_list, recall_partition, create_time, update_time, dt
-FROM tmp_ai.ai_muslim_algo_rec_recall_post_list_v1
-WHERE dt='{DT}';
-""".strip()
+        INSERT INTO {TARGET_MIDDLE_TB}
+        SELECT user_id, post_list, recall_partition, create_time, update_time, dt
+        FROM {middle_tb}
+        WHERE dt='{dt}'
+        """.strip()
 
     doris_exec_sql(
         host=DORIS_MYSQL_HOST,
@@ -224,12 +302,15 @@ WHERE dt='{DT}';
         sql=sql,
     )
 
-    count_rows(props, 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', DT,'after')
-    count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT,'after')
+    count_rows(props, middle_tb, dt, 'after')
+    count_rows(props, TARGET_MIDDLE_TB, dt, 'after')
+
 
 
 if __name__ == "__main__":
 
-    gen_data()
+    # gen_data()
 
-    main()
+    # main()
+
+    run('2026-01-25', 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv'))

@@ -11,6 +11,8 @@ import time
 import pymysql
 from py4j.java_gateway import java_import
 
+from conf.system import PathConfig
+
 
 class ExecuteType:
 
@@ -127,6 +129,24 @@ class DorisHelper:
             # 4. 关闭连接
             if connection:
                 connection.close()
+
+    def doris_write_stream_load(self, df, dt, save_table, middle_tb=None):
+        import os
+        import polars as pl
+        from utils.doris_util import run
+
+        pdf = df.to_pandas()
+        pl_df = pl.from_pandas(pdf)
+        save_path = os.path.join(PathConfig.TMP_DIR, 'save_polars.csv')
+        pl_df.write_csv(save_path, separator=",", include_header=False)
+        print(f"save size: {pl_df.shape[0]}")
+
+        if not middle_tb:
+            middle_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
+        run(dt, middle_tb, save_table, save_path)
+
+        # if os.path.exists(save_path):
+        #     os.remove(save_path)
 
     def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=5000, format='doris'):
         """
