@@ -296,6 +296,8 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
         FROM {middle_tb}
         WHERE dt='{dt}'
         """.strip()
+    print(f"middle_tb: {middle_tb}, TARGET_MIDDLE_TB: {TARGET_MIDDLE_TB}")
+    print(f"insert to target sql: {sql}")
 
     doris_exec_sql(
         host=DORIS_MYSQL_HOST,
