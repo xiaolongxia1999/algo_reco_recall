@@ -52,7 +52,7 @@ route:
 
 save:
   table: ai_muslim.ai_muslim_algo_rec_recall_post_list
-  middle_target_table: muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list
+  middle_target_table: ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
   output_cols:
     - user_id
     - post_list
