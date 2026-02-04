@@ -272,9 +272,6 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
         'user': USER,
         'password': PASSWORD,
     }
-    count_rows(props, middle_tb, dt, 'tmp_ai','before')
-    # count_rows(props, TARGET_MIDDLE_TB, dt, 'ai_muslim','before')
-
     # 1) 直接调用 curl 执行 stream load
     run_curl_stream_load(
         user=USER,
@@ -285,6 +282,9 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
         table=TABLE,
         file_path=FILE_PATH,
     )
+
+    count_rows(props, middle_tb, dt, 'tmp_ai','before')
+    # count_rows(props, TARGET_MIDDLE_TB, dt, 'ai_muslim','before')
 
     import time
     time.sleep(10)
