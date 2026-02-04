@@ -397,25 +397,25 @@ def load_and_save(iteration, dt):
     output_cols = cfg.save.output_cols
     partition_col = cfg.save.partition_col
 
-    # path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    # path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
-    # df = spark.read.parquet(path)
-    # df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
-    # log.logger.info(f"save merge data at: {path1}")
+    path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
+    df = spark.read.parquet(path)
+    df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
+    log.logger.info(f"save merge data at: {path1}")
 
-    def _load():
-        sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='{dt}' limit 100000 "
-        # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='{dt}' "
-        log.logger.info("start load data...")
-
-        doris_cfg = _read_config(read_common=True).doris
-        db = doris_cfg.database
-        helper = DorisHelper(spark, doris_cfg)
-        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
-        return input_df
-
-    df = _load()
-    log.logger.info(f"load data done!")
+    # def _load():
+    #     sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='{dt}' limit 100000 "
+    #     # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='{dt}' "
+    #     log.logger.info("start load data...")
+    #
+    #     doris_cfg = _read_config(read_common=True).doris
+    #     db = doris_cfg.database
+    #     helper = DorisHelper(spark, doris_cfg)
+    #     input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
+    #     return input_df
+    #
+    # df = _load()
+    # log.logger.info(f"load data done!")
 
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
@@ -469,13 +469,13 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # try:
-    #     if not args.restore:
-    #         run(args.iteration, args.dt)
-    #     else:
-    #         restore_save(args.iteration, args.dt, args.metric_path)
-    # except Exception as e:
-    #     log.logger.error(e)
-    #     gen_alarm(None, ['recall'])
+    try:
+        if not args.restore:
+            run(args.iteration, args.dt)
+        else:
+            restore_save(args.iteration, args.dt, args.metric_path)
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'])
 
-    load_and_save('recall_als_2507', '2026-02-02')
+    # load_and_save('recall_als_2507', '2026-02-02')
