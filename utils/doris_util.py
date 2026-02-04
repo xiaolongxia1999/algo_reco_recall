@@ -131,11 +131,11 @@ WHERE dt='{DT}';
     )
 
 
-def count_rows(props, tb, dt, msg):
+def count_rows(props, tb, dt, db, msg):
     # sql = f"select count(1) c from {tb} where dt= '{dt}' "
     sql = f"select count(1) c from {tb}  "
     from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
-    conn = get_mysql_db_connector('tmp_ai', **props)
+    conn = get_mysql_db_connector(db, **props)
     pdf = to_pandas_with_chunks(sql, conn=conn)
     rows = pdf.iloc[0,0]
     print(f"[{msg}], tb: {tb}, {rows} rows, pdf: {pdf}")
@@ -272,8 +272,8 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
         'user': USER,
         'password': PASSWORD,
     }
-    count_rows(props, middle_tb, dt, 'before')
-    count_rows(props, TARGET_MIDDLE_TB, dt, 'before')
+    count_rows(props, middle_tb, dt, 'tmp_ai','before')
+    count_rows(props, TARGET_MIDDLE_TB, dt, 'ai_muslim','before')
 
     # 1) 直接调用 curl 执行 stream load
     run_curl_stream_load(
@@ -305,8 +305,8 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
         sql=sql,
     )
 
-    count_rows(props, middle_tb, dt, 'after')
-    count_rows(props, TARGET_MIDDLE_TB, dt, 'after')
+    count_rows(props, middle_tb, dt, 'tmp_ai','after')
+    count_rows(props, TARGET_MIDDLE_TB, dt, 'ai_muslim','after')
 
 
 
