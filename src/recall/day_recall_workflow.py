@@ -172,8 +172,7 @@ def run(iteration, dt):
     log.logger.info(f"sample source date range: start {start}, end {end}")
 
     def load_data():
-        # sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
-        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 limit 10000 "
+        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
 
         log.logger.info("start load data...")
 
