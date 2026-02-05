@@ -38,7 +38,7 @@ def build_rating(df, weights={}, output_col='rating', groupby=[]):
 
 def convert_to_long(df, input_cols, suffix='_index'):
     output_cols = [c + suffix for c in input_cols]
-    indexer = StringIndexer(inputCols=input_cols, outputCols=output_cols)
+    indexer = StringIndexer(inputCols=input_cols, outputCols=output_cols,handleInvalid="keep")
     model = indexer.fit(df)
     indexed = model.transform(df)
     return indexed, model, output_cols
