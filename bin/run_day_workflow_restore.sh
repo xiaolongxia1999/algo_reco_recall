@@ -1,9 +1,9 @@
 export JAVA_HOME=/usr/java/jdk1.8.0_181-cloudera
 HOME=/data/chengliang
 
-ROOT_DIR=${HOME}/muslim_reco_recall
+ROOT_DIR=${HOME}/algo_reco_recall
 cd $ROOT_DIR
-git checkout master
+git checkout dev-muslim
 git pull
 
 
