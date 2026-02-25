@@ -12,7 +12,7 @@ conda activate muslim_recall
 
 cd $ROOT_DIR
 git checkout dev-muslim
-git pull
+#git pull
 
 
 # 参数定义

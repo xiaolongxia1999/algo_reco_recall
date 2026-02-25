@@ -4,7 +4,7 @@ HOME=/data/chengliang
 ROOT_DIR=${HOME}/algo_reco_recall
 cd $ROOT_DIR
 git checkout dev-muslim
-git pull
+#git pull
 
 
 iteration=$1
@@ -30,3 +30,10 @@ src/recall/day_recall_workflow.py \
 # 1.召回任务
 #0 5 * * * cd /data/chengliang/muslim_reco_recall && nohup bash bin/run_day_workflow.sh "recall_als_2507" >> log/daily/$(date +\%Y-\%m-\%d).log 2>&1 &
 # tail -f log/daily/$(date +\%Y-\%m-\%d).log -n 500
+
+
+export PYSPARK_PYTHON=/data/anaconda3/envs/muslim_recall/bin/python3
+PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src $PYSPARK_PYTHON \
+src/recall/day_recall_workflow.py \
+--iteration ${iteration} \
+--dt ${dt}
