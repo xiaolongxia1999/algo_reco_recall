@@ -47,3 +47,4 @@ doris:
   password: 'vd__s0isfoZe_1DT'
   database: 'muslim.ai_muslim'
   driver: 'com.mysql.jdbc.Driver'
+
