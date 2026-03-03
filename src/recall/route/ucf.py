@@ -17,7 +17,27 @@ from utils.common_util import compress_to_gzip_base64
 
 
 def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='ucf',
-        similar_id_col='similar_ids', similar_score_col='similar_scores'):
+        similar_id_col='similar_ids', similar_score_col='similar_scores', biz_name=None):
+    """
+    ucf获取召回列表
+    Args:
+        df_behavior(pyspark.sql.DataFrame): 历史行为表，三列. user、item序列、item行为权重聚合rating，item序列为去重，同一item可能多个(不同session_id)
+        dt: 日期
+        id_col: 用户列
+        behave_col: 行为序列
+        rating_col: 行为分聚合的序列。长度和behave_col相同
+        time_col: 时间列，此处无用
+        item_id_col: 物品列，此处无用
+        output_col: 输出列。ucf计算出的item召回列表
+        limit: 召回列表截断数
+        ann_search_path: user相似用户DataFrame的读取路径，包含：user_id、相似user_id、相似分。没有按user聚合成列表
+        recall_partition:
+        similar_id_col:
+        similar_score_col:
+
+    Returns:
+
+    """
     # dt = '2025-07-01'
     # id_col = 'user_id'
     # behave_col = 'item_list'
@@ -41,7 +61,10 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
             similarity = row[similar_score_col]
             dic = {}
             if row[behave_col] is not None and row[rating_col] is not None:
-                dic = dict(zip(row[behave_col], row[rating_col]))
+                dic = defaultdict(lambda :0.0)
+                # 评分聚合
+                for _id, rating in zip(row[behave_col], row[rating_col]):
+                    dic[_id] += rating
 
             for k,v in dic.items():
                 dic_score[k][0] += similarity * v
@@ -71,7 +94,7 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     for c in ['create_time', 'update_time']:
         df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
 
-    save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', recall_partition)
+    save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'result', 'ucf', recall_partition)
     df_res.write.mode('overwrite').parquet(save_path)
     print(f"ucf result saved: [{save_path}]")
     return save_path

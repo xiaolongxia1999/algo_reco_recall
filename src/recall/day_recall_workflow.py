@@ -16,7 +16,7 @@ import polars as pl
 from pyspark.sql import functions as F
 
 from spark_util import _init_spark
-from recall.core.als import get_user_item_embedding, build_rating
+from recall.core.als import get_user_item_embedding, action_score_aggregate
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
@@ -82,7 +82,7 @@ def merge_recall_routes(result_paths, cols, spark):
     df_recall = df_recall_list[0]
     for df in df_recall_list[1:]:
         df_recall = df_recall.union(df)
-    save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+    save_path = osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'merged')
     df_recall.write.mode('overwrite').parquet(save_path)
     return save_path
 
@@ -98,27 +98,51 @@ def _read_config(iteration=None, read_common=False):
     return config
 
 
-def get_user_history(df, id_col, item_col, rating_col, time_col):
+def get_user_history(df, user_col, item_col, rating_col, time_col):
     df = df.fillna('-', subset=[time_col])
 
-    agg_exprs = []
-    agg_cols = [item_col, rating_col, time_col]
-    for col in agg_cols:
-        expr = F.collect_list(F.col(col)).alias(col)
-        agg_exprs.append(expr)
-    df_user_hist = df.groupby(id_col).agg(*agg_exprs)
-    df_user_hist = df_user_hist.withColumnRenamed(item_col, 'item_list')
+    from pyspark.sql import Window
+    window = Window.partitionBy(user_col).orderBy(F.col(time_col).desc)
+    # collect_list不保证原排序,需要先用window函数指定顺序,再聚合
+    df = df.withColumn('rank', F.row_number().over(window))
+
+    def collect_sorted_items(pdf):
+        key = pdf.iloc[0][user_col]
+        pdf.sort_values(by="rank", ascending=True, inplace=True)
+        items = pdf[item_col].tolist()
+        ratings = pdf[rating_col].tolist()
+        time_list = pdf[time_col].tolist()
+        return pd.DataFrame({
+            user_col: [key],
+            "item_list": [items],
+            rating_col: ratings,
+            time_col: time_list
+        })
+
+    handle_cols = [item_col, rating_col, time_col]
+    schema = []
+    for field in df.schema:
+        name = field.name
+        if name in handle_cols:
+            dtype = field.dataType.simpleString()
+            if name == user_col:
+                type_str = f'{name} {dtype}'
+            else:
+                type_str = f'{name} array<{dtype}>'
+            schema.append(type_str)
+    output_schema = ','.join(schema)
+    df_user_hist = df.groupBy(user_col).applyInPandas(collect_sorted_items, schema=output_schema)
     return df_user_hist
 
 
 def remove_persist():
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate'))
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'middle', 'vectors'))
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged'))
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'merged1'))
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf'))
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf'))
-    shutil.rmtree(osp.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'middle', 'similar_candidate'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'merged'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'merged1'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'ucf', 'ucf'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'icf', 'icf'))
+    shutil.rmtree(osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'icf', 'node2vec'))
     log.logger.info('remove directory done!')
 
 
@@ -169,11 +193,22 @@ def run(iteration, dt):
 
     start = date_util.date_minus(dt, days, fmt='%Y-%m-%d')
     end = date_util.date_minus(dt, 1, fmt='%Y-%m-%d')   # 执行任务日期的前一天
+    dt_range = {'start': start, 'end': end}
     log.logger.info(f"sample source date range: start {start}, end {end}")
 
-    def load_data():
-        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+    def _prepare():
+        data_path = os.path.join(PathConfig.DATA_DIR, biz_name)
+        os.makedirs(data_path, exist_ok=True)
+    _prepare()
 
+    def load_data():
+        path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
+        with open(path, 'r') as f:
+            sql = f.read()
+            for i in ['start', 'end']:
+                v = dt_range[i]
+                sql = sql.replace('{{'+i+'}}', v)
+            f.close()
         log.logger.info("start load data...")
 
         doris_cfg = _read_config(read_common=True).doris
@@ -188,39 +223,44 @@ def run(iteration, dt):
     input_df = load_data()
     log.logger.info("load data done!")
 
-    df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
+    # 行为分聚合.按user、item、session聚合：对某个user，每个session下，item各行为按权重求和
+    df_scores = action_score_aggregate(input_df, weights, output_col=rating_col)
+    # 评分矩阵构建，将同一item不同session的得分求和.也即行为次数越多,得分越高
+    df_ratings = df_scores.groupby([user_col, item_col]).agg(F.sum(rating_col).alias(rating_col))
     log.logger.info("build rating matrix done!")
 
-    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-    log.logger.info("get user behavior history done!")
-
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
-                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
+                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy,biz_name=biz_name)
     log.logger.info(f"train als done!")
 
-    i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'])
+    #
+    df_behavior = get_user_history(df_scores, user_col, item_col, rating_col, time_col=ts_col)
+    log.logger.info("get user behavior history done!")
+
+    # todo:确认是否需要按item去重, n2v训练采用node2vec试试, 同质性、结构性
+    i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'], biz_name=biz_name)
     log.logger.info(f"train node2vec done!")
 
-    u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark)
-    i_similar_path = distribute_ann_search_faiss(i_emb_path, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features', spark=spark)
-    i_similar_n2v_path = distribute_ann_search_faiss(i_emb_n2v_path, top_n=n2v_topn, id_col=item_col, recall_partition=n2v_route, feature_col='features', spark=spark)
+    u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark, biz_name=biz_name)
+    i_similar_path = distribute_ann_search_faiss(i_emb_path, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features', spark=spark, biz_name=biz_name)
+    i_similar_n2v_path = distribute_ann_search_faiss(i_emb_n2v_path, top_n=n2v_topn, id_col=item_col, recall_partition=n2v_route, feature_col='features', spark=spark, biz_name=biz_name)
     log.logger.info(f"ann search done!")
 
 
     ucf_save_path = ucf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=ucf_cfg.limit, ann_search_path=u_similar_path,
-                        recall_partition=ucf_route)
+                        recall_partition=ucf_route, biz_name=biz_name)
     log.logger.info(f"ucf recall done!")
 
     icf_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=icf_cfg.limit, ann_search_path=i_similar_path,
-                        recall_partition=icf_route, recent_n=icf_recent_n)
+                        recall_partition=icf_route, recent_n=icf_recent_n, biz_name=biz_name)
     log.logger.info(f"icf recall done!")
 
     # n2v召回: n2v的item embedding + icf召回方式
     n2v_save_path = icf(df_behavior, dt, id_col=user_col, behave_col='item_list', rating_col=rating_col, time_col=ts_col,
                         item_id_col=item_col, output_col='post_list', limit=n2v_cfg.limit, ann_search_path=i_similar_n2v_path,
-                        recall_partition=n2v_route, recent_n=n2v_recent_n)
+                        recall_partition=n2v_route, recent_n=n2v_recent_n, biz_name=biz_name)
     log.logger.info(f"node2vec recall done!")
 
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
@@ -231,14 +271,14 @@ def run(iteration, dt):
     metric_path = evaluate(df_behavior, user_col, df_recall_result_paths, iteration)
     log.logger.info('evaluate done!')
 
-    log.logger.info("start write hive...")
-    # save(save_path, table, cfg, dt, spark)
-    load_and_save(iteration, dt)
-    log.logger.info("write hive done!")
-    remove_persist()
-    log.logger.info("Finished all task!")
-
-    gen_alarm(metric_path, ['recall'])
+    # # todo:保存、alarm，后续放开注释
+    # log.logger.info("start write hive...")
+    # load_and_save(iteration, dt)
+    # log.logger.info("write hive done!")
+    # remove_persist()
+    # log.logger.info("Finished all task!")
+    #
+    # gen_alarm(metric_path, ['recall'])
 
 
 @timing
@@ -273,9 +313,9 @@ def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
         log.logger.info(routes[recall_name])
 
     summary_all = pd.concat(summaries, axis=0)
-    os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle', 'metric'), exist_ok=True)
+    os.makedirs(osp.join(PathConfig.DATA_DIR, biz_name, 'middle', 'metric'), exist_ok=True)
     current_time = date_util.current_time()
-    path = osp.join(PathConfig.DATA_DIR, 'middle', 'metric', f'{current_time}.{iteration}.xlsx')
+    path = osp.join(PathConfig.DATA_DIR, biz_name, 'middle', 'metric', f'{current_time}.{iteration}.xlsx')
     summary_all.to_excel(path, index=False)
     log.logger.info(f"save metrics done! at: {path}")
     return path
@@ -296,99 +336,6 @@ def save(input_path, to, cfg, dt, spark=None):
     log.logger.info(f"save table succeed! insert {pdf.shape[0]} rows")
 
 
-def run_eval(iteration, dt):
-
-    # 读取配置
-    cfg = _read_config(iteration)
-
-    data_cfg = cfg.data
-    user_col = data_cfg.input_cols.user_col
-    item_col = data_cfg.input_cols.item_col
-    ts_col = data_cfg.input_cols.click_ts_col
-    filter_expr = data_cfg.interest_expr
-    days = data_cfg.sample_days
-
-    als_cfg = cfg.als
-    rank = int(als_cfg.rank)
-    max_iter = int(als_cfg.max_iter)
-    weights = als_cfg.weights
-    reg_param = float(als_cfg.reg_param)
-    test_ratio = float(als_cfg.test_ratio)
-    cold_start_strategy = als_cfg.cold_start_strategy
-
-    n2v_params = cfg.node2vec
-
-    ucf_cfg = cfg.route.ucf
-    ucf_topn = ucf_cfg.ann_search.top_n
-    ucf_route = ucf_cfg.name
-
-    icf_cfg = cfg.route.icf
-    icf_topn = icf_cfg.ann_search.top_n
-    icf_route = icf_cfg.name
-    icf_recent_n = icf_cfg.recent_n
-
-    n2v_cfg = cfg.route.node2vec
-    n2v_topn = n2v_cfg.ann_search.top_n
-    n2v_route = n2v_cfg.name
-    n2v_recent_n = n2v_cfg.recent_n
-
-    table = cfg.save.table
-
-    # 预定义列,中间数据流转用
-    rating_col ='rating'
-
-    spark = _init_spark()
-    output_cols = cfg.save.output_cols
-
-    start = date_util.date_minus(dt, days, fmt='%Y-%m-%d')
-    end = date_util.date_minus(dt, 1, fmt='%Y-%m-%d')   # 执行任务日期的前一天
-    log.logger.info(f"sample source date range: start {start}, end {end}")
-    sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
-    schema = "trace_id string,user_id bigint,post_id string,exposure_timestamp bigint,is_click int,click_timestamp bigint,is_praise int,is_comment int"
-    log.logger.info("start load data...")
-    conn, _ = hive_util.get_connection()
-    input_df = data_loader._read_data_hive_single(sql, conn=conn, spark=spark, schema=schema, logger=log.logger)
-    conn.close()
-    # input_df = input_df.cache()
-
-    if filter_expr:
-        input_df = input_df.where(filter_expr)
-    log.logger.info(f"input data count: {input_df.count()}")
-
-    df_ratings = build_rating(input_df, weights, output_col=rating_col, groupby=[user_col, item_col])
-
-    df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
-
-
-    ucf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', 'ucf')
-    icf_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'icf')
-    n2v_save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', 'node2vec')
-
-    log.logger.info(f"start evaluate data...")
-    df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
-    evaluate(df_behavior, user_col, df_recall_result_paths)
-    log.logger.info(f"finish evaluate data!")
-
-
-def test_load_data():
-
-    tb = 'ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
-    to_dt = '2025-07-01'
-
-    spark = _init_spark()
-    props = _read_config(read_common=True).doris
-    helper = DorisHelper(spark, props)
-
-    db = 'muslim.ai_muslim'
-    use_port=True
-    query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' limit 10 """
-    df = helper.doris_jdbc_read(query, is_table=False, database=db, use_port=use_port)
-    df.printSchema()
-    print("读取成功")
-
-    df = df.drop(['dt'])
-
-
 def load_and_save(iteration, dt):
     spark = _init_spark()
     cfg = _read_config(iteration)
@@ -396,26 +343,11 @@ def load_and_save(iteration, dt):
     output_cols = cfg.save.output_cols
     partition_col = cfg.save.partition_col
 
-    path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
-    path1 = osp.join(PathConfig.DATA_DIR, 'result', 'merged1')
+    path = osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'merged')
+    path1 = osp.join(PathConfig.DATA_DIR, biz_name, 'result', 'merged1')
     df = spark.read.parquet(path)
     df.write.mode('overwrite').option("compression", "zstd").parquet(path1)
     log.logger.info(f"save merge data at: {path1}")
-
-    # def _load():
-    #     sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='{dt}' limit 100000 "
-    #     # sql = f"select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='{dt}' "
-    #     log.logger.info("start load data...")
-    #
-    #     doris_cfg = _read_config(read_common=True).doris
-    #     db = doris_cfg.database
-    #     helper = DorisHelper(spark, doris_cfg)
-    #     input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
-    #     return input_df
-    #
-    # df = _load()
-    # log.logger.info(f"load data done!")
-
     doris_cfg = _read_config(read_common=True).doris
     helper = DorisHelper(spark, doris_cfg)
     df = df.withColumn(partition_col, F.lit(dt))
@@ -426,27 +358,6 @@ def load_and_save(iteration, dt):
 
     helper.doris_write_stream_load(df1, dt, to)
     log.logger.info(f"save table succeed! insert {df1.count()} rows")
-
-
-def test_doris():
-    spark = _init_spark()
-    props = _read_config(read_common=True).doris
-    helper = DorisHelper(spark, props)
-
-    db = 'muslim.ai_muslim'
-    use_port=True
-    query = """select * from ai_muslim.ai_muslim_algo_rec_recall_post_list where dt='2026-01-25' """
-    df = helper.doris_jdbc_read(query, is_table=False, database=db, use_port=use_port)
-    df.printSchema()
-    print("读取成功")
-
-    df = df.withColumn("dt", F.lit('2025-07-30'))
-    df.show()
-    print("数据集show")
-
-    delete_sql = f"DELETE FROM ai_muslim.ai_muslim_algo_rec_recall_post_list WHERE dt = '2025-07-30' "
-    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql, use_port=use_port)
-    print("写入成功")
 
 
 def restore_save(iteration, dt, metric_path):
@@ -464,6 +375,7 @@ def restore_save(iteration, dt, metric_path):
 if __name__ == '__main__':
 
     log.init_logger('spark')
+    biz_name = 'okey'
 
     args = _parse_args()
     _log_args()

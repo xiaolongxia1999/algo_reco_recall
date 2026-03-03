@@ -22,7 +22,7 @@ from conf.system import PathConfig
 @timing
 def distribute_ann_search_faiss(df, top_n, id_col, recall_partition, feature_col='features',
                                 similar_id_col='similar_ids', similar_score_col='similar_scores',
-                                l2_normalize=True, partitions=20, spark=None):
+                                l2_normalize=True, partitions=20, spark=None, biz_name=None):
     """
     向量获取最近邻，user向量获取相似用户, item向量获取相似物品
     :return:
@@ -117,7 +117,7 @@ def distribute_ann_search_faiss(df, top_n, id_col, recall_partition, feature_col
     find_similar_udf = pandas_udf(schema, PandasUDFType.GROUPED_MAP)(find_similar)
 
     result_df = df.groupby("partition").apply(find_similar_udf)
-    save_path = osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate', f'{recall_partition}')
+    save_path = osp.join(PathConfig.DATA_DIR, biz_name, 'middle', 'similar_candidate', f'{recall_partition}')
     result_df.write.mode('overwrite').parquet(save_path)
     print(f"find nearest {top_n} candidates for {recall_partition} done! saved: [{save_path}] ")
     return save_path

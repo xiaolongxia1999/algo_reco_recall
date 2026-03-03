@@ -8,22 +8,22 @@ jdbc:
     driver: "com.mysql.jdbc.Driver"
     db: "ods_muslim"
 
-hive:
-  #生产环境
-  jdbc_url: jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000
-  username: backend_prod_ai
-  password: Vrckhs_I2eW8__qa
-  driver: 'com.mysql.jdbc.Driver'
-  configuration:
-    'hive.exec.dynamic.partition.mode': 'nonstrict'
-    'hive.optimize.sort.dynamic.partition': 'true'
-    'hive.exec.compress.output': 'true'
-    'hive.exec.parallel': 'true'
-    'hive.txn.manager': 'org.apache.hadoop.hive.ql.lockmgr.DummyTxnManager'
+#hive:
+#  #生产环境
+#  jdbc_url: jdbc:hive2://nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com:10000
+#  username: backend_prod_ai
+#  password: Vrckhs_I2eW8__qa
+#  driver: 'com.mysql.jdbc.Driver'
+#  configuration:
+#    'hive.exec.dynamic.partition.mode': 'nonstrict'
+#    'hive.optimize.sort.dynamic.partition': 'true'
+#    'hive.exec.compress.output': 'true'
+#    'hive.exec.parallel': 'true'
+#    'hive.txn.manager': 'org.apache.hadoop.hive.ql.lockmgr.DummyTxnManager'
 
 dingding:
-  access_token: 249f9b45249a6b93aba9b34a5cf49227ae81b79b5d397372d5361f1e7d7c8366
-  secret: SEC1492febd09b1ead86f598117123a822773a51c6885d02c48d81e13cbc59f414a
+  access_token:
+  secret:
 
 hdfs:
   host: 172.28.22.85
@@ -31,20 +31,12 @@ hdfs:
   user: 'demo'
   password: 'demo123'
 
-#doris:
-#  host: 'nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com'
-#  port: 3030
-#  user: 'ai_cl_muslim_doris_offline_ro'
-#  password: 'or_2d_tG0wtNhgW_'
-#  database: 'muslim.ai_muslim'
-#  driver: 'com.mysql.jdbc.Driver'
-
-# 特大权限
 doris:
+  # 生产环境
   host: 'nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com'
   port: 3030
-  user: 'ai_cl_doris_offline_v2601'
-  password: 'vd__s0isfoZe_1DT'
-  database: 'muslim.ai_muslim'
-  driver: 'com.mysql.jdbc.Driver'
+  user: 'ai_cl_okey_doris_offline_ro'
+  password: 'P_9ct_FV8g_hdpwf'
+  database: 'okey.ods_okey'
+
 

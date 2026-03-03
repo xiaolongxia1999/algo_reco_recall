@@ -17,7 +17,28 @@ from utils.common_util import compress_to_gzip_base64
 
 
 def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20,
-        similar_id_col='similar_ids', similar_score_col='similar_scores'):
+        similar_id_col='similar_ids', similar_score_col='similar_scores', biz_name=None):
+    """
+    todo: 补充注释
+    Args:
+        df_behavior:
+        dt:
+        id_col:
+        behave_col:
+        rating_col:
+        time_col:
+        item_id_col:
+        output_col:
+        limit:
+        ann_search_path:
+        recall_partition:
+        recent_n:
+        similar_id_col:
+        similar_score_col:
+
+    Returns:
+
+    """
 
     # dt = '2025-07-01'
     # id_col = 'user_id'
@@ -46,7 +67,6 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     )
 
     def recent_behavior_history(df, n):
-        # todo: 最近浏览的的topN物品阶截断
         @F.udf(returnType='array<int>')
         def get_recent_index(time_list, n):
             return [idx for idx, _time in sorted(enumerate(time_list), key=lambda x: x[1], reverse=True)[:n]]
@@ -69,6 +89,8 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         return dict(zip(arr1, arr2))
 
     df_behavior_zip = df_behavior_latest.withColumn('dic', _zip(behave_col, rating_col))
+    # todo: 上述可以用窗口函数,按时间降序,取topN
+    # todo: 可能需要去重(但不去重也可以,情况可能不严重。)
     df_behavior_explode = df_behavior_zip.select(
         id_col, F.explode('dic').alias(item_id_col, rating_col)
     )
@@ -112,7 +134,7 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     for c in ['create_time', 'update_time']:
         df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
 
-    save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'icf', recall_partition)
+    save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'result', 'icf', recall_partition)
     df_res.write.mode('overwrite').parquet(save_path)
     print(f"icf result saved: [{save_path}]")
     return save_path

@@ -17,14 +17,14 @@ def train(item_sequences, w2v_params):
     return vectors
 
 
-def n2v(df, col, n2v_params, output_cols):
+def n2v(df, col, n2v_params, output_cols, biz_name):
     df = df.select(col)
     item_sequences = df.rdd.map(lambda row: row[col]).collect()
     vectors = train(item_sequences, n2v_params)
 
     vec_list = [(k, v.tolist()) for k,v in vectors.items()]
     df_vec = df.sparkSession.sparkContext.parallelize(vec_list).toDF(output_cols)
-    save_path = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'item_vec_n2v')
+    save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors', 'item_vec_n2v')
     df_vec.write.format('parquet').mode('overwrite').save(save_path)
     print(f"train node2vec done! save path: {save_path}")
     return save_path

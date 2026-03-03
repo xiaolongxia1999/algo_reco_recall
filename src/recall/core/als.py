@@ -21,19 +21,23 @@ from pyspark.ml.feature import IndexToString
 from conf.system import PathConfig
 
 
-def build_rating(df, weights={}, output_col='rating', groupby=[]):
+def action_score_aggregate(df, weights={}, output_col='rating'):
     if not weights:
         raise Exception("has no weights specified")
     weight_cols = [F.col(col) * score for col, score in weights.items()]
     expr = functools.reduce(lambda x, y: x + y, weight_cols)
     df = df.withColumn(output_col, expr)
-    if not groupby:
-        raise Exception('have to specify group by cols!')
-    # 去重,取最大分
-    window = Window.partitionBy(groupby).orderBy(F.col(output_col).desc())
-    df = df.withColumn('rn', F.row_number().over(window))
-    df = df.where('rn = 1').drop('rn')
     return df
+
+    # if not groupby:
+    #     raise Exception('have to specify group by cols!')
+    # # 去重,取最大分
+    # window = Window.partitionBy(groupby).orderBy(F.col(output_col).desc())
+    # df = df.withColumn('rn', F.row_number().over(window))
+    # df = df.where('rn = 1').drop('rn')
+
+    # df1 = df.groupby(groupby).agg(F.sum(output_col).alias(output_col))
+    # return df1
 
 
 def convert_to_long(df, input_cols, suffix='_index'):
@@ -78,7 +82,7 @@ def recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col,
 
 
 def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1, reg_param=0.01,
-                         test_ratio=0.05, rating_col="rating", cold_start_strategy="drop"):
+                         test_ratio=0.05, rating_col="rating", cold_start_strategy="drop",biz_name=None):
 
     # rank = 10   # 隐向量维度
     # max_iter = 1
@@ -121,8 +125,8 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
     # rec_users = recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col, item_col_cvt, rating_col)
 
     # 获取向量
-    u_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'user_vec')
-    i_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'item_vec')
+    u_savepath = os.path.join(PathConfig.DATA_DIR, biz_name,' middle', 'vectors', 'user_vec')
+    i_savepath = os.path.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors', 'item_vec')
     model_path = os.path.join(PathConfig.MODEL_DIR, 'als')
 
     def get_vectors(model):
