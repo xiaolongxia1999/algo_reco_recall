@@ -3,7 +3,7 @@ HOME=/data/chengliang
 
 ROOT_DIR=${HOME}/algo_reco_recall
 cd $ROOT_DIR
-git checkout dev-muslim
+git checkout dev-okey
 git pull
 
 

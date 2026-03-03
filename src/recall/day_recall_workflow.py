@@ -41,7 +41,7 @@ def _parse_args():
     parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
     parser.add_argument('--reload_datasource', action='store_true', help='是否重载数据')
     parser.add_argument('--restore', action='store_true', help='恢复最后一步:写入数据,必须制定metric path')
-    parser.add_argument('--metric_path', type=str, help='各召回评估指标路径')
+    parser.add_argument('--metric_path', type=str, required=False, help='各召回评估指标路径')
 
     args = parser.parse_args()
     return args
