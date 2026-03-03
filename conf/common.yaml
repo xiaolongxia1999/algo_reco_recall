@@ -38,5 +38,4 @@ doris:
   user: 'ai_cl_okey_doris_offline_ro'
   password: 'P_9ct_FV8g_hdpwf'
   database: 'okey.ods_okey'
-
-
+  driver: 'com.mysql.jdbc.Driver'
