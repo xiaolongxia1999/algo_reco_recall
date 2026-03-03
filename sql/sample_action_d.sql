@@ -93,7 +93,7 @@ with trace as (
     where inroom.sessionid is not null
 )
 
-select * from trace
+select * from trace limit 50000
 
 ----轨迹
 ----select * from trace limit 1000
