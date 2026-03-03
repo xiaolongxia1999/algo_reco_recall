@@ -3,9 +3,9 @@ data:
   input_cols:
     user_col: "userid"
     item_col: "roomid"
-    exposure_ts_col: "exposure_timestamp"
-    click_ts_col: "click_timestamp"
-    click_col: "is_click"
+    exposure_ts_col:
+    click_ts_col: "inroom_ts"
+    click_col:
   interest_expr:                  # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
   sample_days: 1                  # 近N天用户行为日志，越大，有召回结果的用户越多
 
@@ -14,10 +14,10 @@ als:
   user_col: "userid"
   item_col: "roomid"
   weights:
-    inroom_cnt: 1.0           # 评分矩阵的权重(各label加权), k:列名; value: 权重
-    mic_cnt: 3.0
-    text_cnt: 0.1
-    gift_cnt: 5.0
+    is_inroom: 1.0           # 评分矩阵的权重(各label加权), k:列名; value: 权重
+    is_onmic: 3.0
+    is_text: 0.1
+    is_send_gift: 5.0
     giftcount: 0.0
     giftamount: 0.0
     giftvalue: 0.0

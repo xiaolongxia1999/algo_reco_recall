@@ -3,7 +3,7 @@ with trace as (
     select
          expose.dt as dt
         ,expose.userid as userid
-        ,expose.barroomid as barroomid
+        ,expose.barroomid as roomid
         ,expose.sessionid as sessionid
         ,if(inroom.sessionid is not null,1,0) as is_inroom
         ,inroom.timestap  as inroom_ts
