@@ -15,7 +15,7 @@ import pandas as pd
 import polars as pl
 from pyspark.sql import functions as F
 
-from spark_util import _init_spark
+from src.spark_util import _init_spark
 from recall.core.als import get_user_item_embedding, action_score_aggregate
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
