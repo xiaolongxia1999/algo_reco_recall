@@ -102,7 +102,7 @@ def get_user_history(df, user_col, item_col, rating_col, time_col):
     df = df.fillna('-', subset=[time_col])
 
     from pyspark.sql import Window
-    window = Window.partitionBy(user_col).orderBy(F.col(time_col).desc)
+    window = Window.partitionBy(user_col).orderBy(F.col(time_col).desc())
     # collect_list不保证原排序,需要先用window函数指定顺序,再聚合
     df = df.withColumn('rank', F.row_number().over(window))
 
