@@ -38,6 +38,7 @@ done
 echo "start run tasks..."
 # 执行任务
 for iteration in "${iterations[@]}"; do
+    start_time=$(date +%s)
     # 执行 Python 脚本并将日志输出到文件
     echo "start run iteration ${iteration}"
     echo """
@@ -53,6 +54,14 @@ for iteration in "${iterations[@]}"; do
     --dt ${dt} \
     >> $ROOT_DIR/log/okey/hp/${iteration}.log 2>&1
     echo "run iteration ${iteration} done!"
+
+    # 记录结束时间并计算耗时
+    end_time=$(date +%s)
+    duration=$((end_time - start_time))
+    hours=$((duration / 3600))
+    minutes=$(((duration % 3600) / 60))
+    seconds=$((duration % 60))
+    echo "run iteration ${iteration} done! [耗时: ${hours}h ${minutes}m ${seconds}s (${duration}s)]"
 
     # 如果 Python 脚本失败，输出错误信息并继续
     if [ $? -ne 0 ]; then

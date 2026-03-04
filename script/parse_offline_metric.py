@@ -52,7 +52,7 @@ def parse_log(path):
     return pdf
 
 
-def merge(path, metric_num, route_num=3):
+def merge(path, output_path, metric_num, route_num=3):
 
     paths =  [os.path.join(path, file) for file in os.listdir(path) if file!='.init']
     paths = [i for i in paths if os.path.isfile(i)]
@@ -73,8 +73,6 @@ def merge(path, metric_num, route_num=3):
             print(f"parse log error: {path}")
 
     pdf_res = pd.concat(data_list, axis=0)
-    # pdf_res.to_csv(save_path, index=False, header=True)
-    # print(f"saved to {save_path}")
 
     print("console output metric:")
     print(','.join(pdf_res.columns.tolist()))   # headers
@@ -82,6 +80,8 @@ def merge(path, metric_num, route_num=3):
         s = ','.join([str(i) for i in row])
         print(s)
 
+    pdf_res.to_csv(output_path, index=False)
+    print(f"done! save path: {output_path}")
 
 if __name__ == '__main__':
 
@@ -99,7 +99,7 @@ if __name__ == '__main__':
 
     input_path = os.path.join(PathConfig.ROOT_DIR, input_dir)
     output_path = os.path.join(PathConfig.ROOT_DIR, output_path)
-    merge(input_path, metric_num, route_num=route_num)
+    merge(input_path, output_path, metric_num, route_num=route_num)
 
     """
     
