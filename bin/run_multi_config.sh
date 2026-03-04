@@ -48,7 +48,7 @@ for iteration in "${iterations[@]}"; do
     """
     # 跑模型
     PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src $PYSPARK_PYTHON \
-    src/recall/day_recall_workflow_debug.py \
+    src/recall/day_recall_workflow.py \
     --iteration ${iteration} \
     --dt ${dt} \
     >> $ROOT_DIR/log/okey/hp/${iteration}.log 2>&1
