@@ -16,39 +16,18 @@ git checkout dev-okey
 
 
 # 参数定义
-dt='2025-07-15'
+dt='2026-03-01'
 iterations=(
-#  # icf的topN相似用户
-#  "recall_als_2507_icf_big_fix_weight_icf_top5_bc"
-#  "recall_als_2507_icf_big_fix_weight_icf_top20_bc"
-#  "recall_als_2507_icf_big_fix_weight_icf_top50_bc"
-#  # ALS秩
-#  "recall_als_2507_icf_big_fix_weight_rank8_bc"
-#  "recall_als_2507_icf_big_fix_weight_rank32_bc"
-#  "recall_als_2507_icf_big_fix_weight_rank64_bc"
-#  # ucf的topN相似用户
-#  "recall_als_2507_icf_big_fix_weight_ucf_top5_bc"
-#  "recall_als_2507_icf_big_fix_weight_ucf_top10_bc"
-#  "recall_als_2507_icf_big_fix_weight_ucf_top20_bc"
-#  "recall_als_2507_icf_big_fix_weight_ucf_top50_bc"
-#  # ALS训练轮次
-#  "recall_als_2507_icf_big_iter200_bc"
-#  "recall_als_2507_icf_big_iter500_bc"
-#  "recall_als_2507_icf_big_iter1000_bc"
-#  # node2vec
-#  "recall_als_2507_icf_big_fix_weight_n2v_dim_16_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_dim_32_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_dim_64_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_dim_128_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_iter_10_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_iter_20_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_iter_50_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_iter_100_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_window_5_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_window_10_bc"
-#  "recall_als_2507_icf_big_fix_weight_n2v_window_20_bc"
-  # 贪婪调优
-  "recall_als_2507_icf_big_fix_weight_greedy"
+  "recall_als_2603_base_als"
+  "recall_als_2603_base_n2v"
+  "recall_als_2603_hp_als_iter_100"
+  "recall_als_2603_hp_als_iter_50"
+  "recall_als_2603_hp_als_rank_8"
+  "recall_als_2603_hp_n2v_dim_16"
+  "recall_als_2603_hp_n2v_iter_100"
+  "recall_als_2603_hp_n2v_iter_50"
+  "recall_als_2603_hp_n2v_window_10"
+  "recall_als_2603_hp_n2v_window_20"
 )
 
 echo "check arguments..."

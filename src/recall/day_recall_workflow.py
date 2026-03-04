@@ -168,6 +168,17 @@ def remove_persist():
     log.logger.info('remove directory done!')
 
 
+def is_dir_large_enough(dir_path, min_size_mb=1):
+    """判断目录存储大小是否>1mb"""
+    from pathlib import Path
+    path = Path(dir_path)
+    if not path.exists() or not path.is_dir():
+        return False
+    total_size = sum(f.stat().st_size for f in path.rglob('*') if f.is_file())
+    min_size_bytes = min_size_mb * 1024 * 1024
+    return total_size >= min_size_bytes
+
+
 @timing
 def run(iteration, dt):
 
@@ -249,9 +260,28 @@ def run(iteration, dt):
     #     df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
     #     return df
 
-    input_df = load_data()
+    # input_df = load_data()
+    # log.logger.info("load data done!")
 
-    log.logger.info("load data done!")
+    def load_and_reload():
+        """搜参用"""
+        save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'datasource', f'{start}_{end}')
+        os.makedirs(save_path, exist_ok=True)
+
+        has_files = is_dir_large_enough(save_path, min_size_mb=1)
+
+        if not has_files:
+            print("目录为空或不存在, 从数据库读取")
+            input_df = load_data()
+            input_df.write.mode('overwrite').option("compression", "zstd").parquet(save_path)
+
+        input_df = spark.read.parquet(save_path)
+        log.logger.info(f"input data count: {input_df.count()}")
+        return input_df
+
+    input_df = load_and_reload()
+    log.logger.info("load and reload data done!")
+
 
     # 行为分聚合.按user、item、session聚合：对某个user，每个session下，item各行为按权重求和
     df_scores = action_score_aggregate(input_df, weights, output_col=rating_col)
@@ -418,12 +448,3 @@ if __name__ == '__main__':
     except Exception as e:
         log.logger.error(e)
         gen_alarm(None, ['recall'])
-
-    # # os.environ['JAVA_HOME'] = '/Users/yalla/.sdkman/candidates/java/8.0.452.fx-zulu'
-    # spark = SparkSession.builder.master('local[*]') \
-    #                                     .config("spark.driver.extraJavaOptions",
-    #                                             "--add-opens=java.base/java.nio=ALL-UNNAMED") \
-    #                                     .config("spark.executor.extraJavaOptions",
-    #                                             "--add-opens=java.base/java.nio=ALL-UNNAMED") \
-    #                                     .getOrCreate()
-    # run('recall_als_2603', '2026-03-02')
