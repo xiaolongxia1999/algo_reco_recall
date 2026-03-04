@@ -218,6 +218,8 @@ def run(iteration, dt):
 
     table = cfg.save.table
 
+    seed = cfg.seed
+
     # 预定义列,中间数据流转用
     rating_col ='rating'
 
@@ -243,7 +245,7 @@ def run(iteration, dt):
                 sql = sql.replace('{{'+i+'}}', v)
             f.close()
         log.logger.info("start load data...")
-    
+
         doris_cfg = _read_config(read_common=True).doris
         db = doris_cfg.database
         helper = DorisHelper(spark, doris_cfg)
@@ -259,7 +261,7 @@ def run(iteration, dt):
     #     cols = pdf.columns.tolist()
     #     df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
     #     return df
-
+    #
     # input_df = load_data()
     # log.logger.info("load data done!")
 
@@ -282,7 +284,6 @@ def run(iteration, dt):
     input_df = load_and_reload()
     log.logger.info("load and reload data done!")
 
-
     # 行为分聚合.按user、item、session聚合：对某个user，每个session下，item各行为按权重求和
     df_scores = action_score_aggregate(input_df, weights, output_col=rating_col)
     # 评分矩阵构建，将同一item不同session的得分求和.也即行为次数越多,得分越高
@@ -290,7 +291,7 @@ def run(iteration, dt):
     log.logger.info("build rating matrix done!")
 
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
-                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy,biz_name=biz_name)
+                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy,biz_name=biz_name, seed=seed)
     log.logger.info(f"train als done!")
 
     #
@@ -298,7 +299,7 @@ def run(iteration, dt):
     log.logger.info("get user behavior history done!")
 
     # todo:确认是否需要按item去重, n2v训练采用node2vec试试, 同质性、结构性
-    i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'], biz_name=biz_name)
+    i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'], biz_name=biz_name, seed=seed)
     log.logger.info(f"train node2vec done!")
 
     u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark, biz_name=biz_name)
@@ -448,3 +449,7 @@ if __name__ == '__main__':
     except Exception as e:
         log.logger.error(e)
         gen_alarm(None, ['recall'])
+
+    # os.environ['OBJC_DISABLE_INITIALIZE_FORK_SAFETY'] = 'YES'
+    # spark = SparkSession.builder.master('local[*]').getOrCreate()
+    # run('recall_als_2603_base_als', '2026-03-01')

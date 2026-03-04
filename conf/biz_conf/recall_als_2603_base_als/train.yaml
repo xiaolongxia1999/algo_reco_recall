@@ -7,7 +7,7 @@ data:
     click_ts_col: "inroom_ts"
     click_col:
   interest_expr:                  # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
-  sample_days: 7                  # 近N天用户行为日志，越大，有召回结果的用户越多
+  sample_days: 30                 # 近N天用户行为日志，越大，有召回结果的用户越多
 
 # ALS训练、评估配置
 als:
@@ -66,5 +66,4 @@ save:
     - update_time
   partition_col: 'dt'
 
-
-
+seed: 1024
