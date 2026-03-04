@@ -30,7 +30,7 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         item_id_col: 物品列，此处无用
         output_col: 输出列。ucf计算出的item召回列表
         limit: 召回列表截断数
-        ann_search_path: user相似用户DataFrame的读取路径，包含：user_id、相似user_id、相似分。没有按user聚合成列表
+        ann_search_path: user相似用户DataFrame的读取路径，包含：userid、相似userid、相似分。没有按user聚合成列表
         recall_partition:
         similar_id_col:
         similar_score_col:
@@ -39,7 +39,7 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
 
     """
     # dt = '2025-07-01'
-    # id_col = 'user_id'
+    # id_col = 'userid'
     # behave_col = 'item_list'
     # rating_col = 'ratings'
     # time_col = 'exposure_timestamp'    # 曝光时间
@@ -77,7 +77,8 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
                 raise ValueError(f'err: {id_val}, fz: {dic_score[item_id][0]}, fm: {dic_score[item_id][1]}')
 
         trunc_map = sorted(recall_score.items(), key=lambda x:x[1], reverse=True)[:limit]
-        trunc_map = [(k,round(v, 2)) for k,v in trunc_map]  # 保留2位小数,防止占存储过大
+        trunc_map = [(int(k), round(v, 2)) for k, v in trunc_map]  # 保留2位小数,防止占存储过大
+
         json_str = json.dumps(dict(trunc_map))
         compressed = compress_to_gzip_base64(json_str)
         pdf_res = pd.DataFrame([{id_col: id_val, output_col: compressed}])

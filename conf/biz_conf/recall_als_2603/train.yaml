@@ -34,7 +34,7 @@ node2vec:
   window: 50
   min_count: 1
   workers: 4
-  epochs: 2
+  epochs: 1
 
 route:
   ucf:
@@ -59,7 +59,7 @@ save:
   table: ai_muslim.ai_muslim_algo_rec_recall_post_list
   middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
   output_cols:
-    - user_id
+    - userid
     - post_list
     - recall_partition
     - create_time

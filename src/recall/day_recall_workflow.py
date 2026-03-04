@@ -223,31 +223,31 @@ def run(iteration, dt):
         os.makedirs(data_path, exist_ok=True)
     _prepare()
 
-    # def load_data():
-    #     path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
-    #     with open(path, 'r') as f:
-    #         sql = f.read()
-    #         for i in ['start', 'end']:
-    #             v = dt_range[i]
-    #             sql = sql.replace('{{'+i+'}}', v)
-    #         f.close()
-    #     log.logger.info("start load data...")
-    #
-    #     doris_cfg = _read_config(read_common=True).doris
-    #     db = doris_cfg.database
-    #     helper = DorisHelper(spark, doris_cfg)
-    #     input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
-    #     if filter_expr:
-    #         input_df = input_df.where(filter_expr)
-    #     log.logger.info(f"input data count: {input_df.count()}")
-    #     return input_df
-
     def load_data():
-        path = '/Users/yalla/PycharmProjects/algo_reco_recall/data/okey/test_data.xlsx'
-        pdf = pd.read_excel(path).drop(columns=['dt'])
-        cols = pdf.columns.tolist()
-        df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
-        return df
+        path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
+        with open(path, 'r') as f:
+            sql = f.read()
+            for i in ['start', 'end']:
+                v = dt_range[i]
+                sql = sql.replace('{{'+i+'}}', v)
+            f.close()
+        log.logger.info("start load data...")
+    
+        doris_cfg = _read_config(read_common=True).doris
+        db = doris_cfg.database
+        helper = DorisHelper(spark, doris_cfg)
+        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
+        if filter_expr:
+            input_df = input_df.where(filter_expr)
+        log.logger.info(f"input data count: {input_df.count()}")
+        return input_df
+
+    # def load_data():
+    #     path = '/Users/yalla/PycharmProjects/algo_reco_recall/data/okey/test_data.xlsx'
+    #     pdf = pd.read_excel(path).drop(columns=['dt'])
+    #     cols = pdf.columns.tolist()
+    #     df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
+    #     return df
 
     input_df = load_data()
 
@@ -410,22 +410,20 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    # try:
-    #     if not args.restore:
-    #         run(args.iteration, args.dt)
-    #     else:
-    #         restore_save(args.iteration, args.dt, args.metric_path)
-    # except Exception as e:
-    #     log.logger.error(e)
-    #     gen_alarm(None, ['recall'])
+    try:
+        if not args.restore:
+            run(args.iteration, args.dt)
+        else:
+            restore_save(args.iteration, args.dt, args.metric_path)
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'])
 
-    # os.environ['JAVA_HOME'] = '/Users/yalla/.sdkman/candidates/java/8.0.452.fx-zulu'
-    spark = SparkSession.builder.master('local[*]') \
-                                        .config("spark.driver.extraJavaOptions",
-                                                "--add-opens=java.base/java.nio=ALL-UNNAMED") \
-                                        .config("spark.executor.extraJavaOptions",
-                                                "--add-opens=java.base/java.nio=ALL-UNNAMED") \
-                                        .getOrCreate()
-    # print("JVM Java Version:", spark._jvm.java.lang.System.getProperty("java.version"))
-    # spark.conf.set("spark.sql.execution.arrow.pyspark.enabled", "false")
-    run('recall_als_2603', '2026-03-02')
+    # # os.environ['JAVA_HOME'] = '/Users/yalla/.sdkman/candidates/java/8.0.452.fx-zulu'
+    # spark = SparkSession.builder.master('local[*]') \
+    #                                     .config("spark.driver.extraJavaOptions",
+    #                                             "--add-opens=java.base/java.nio=ALL-UNNAMED") \
+    #                                     .config("spark.executor.extraJavaOptions",
+    #                                             "--add-opens=java.base/java.nio=ALL-UNNAMED") \
+    #                                     .getOrCreate()
+    # run('recall_als_2603', '2026-03-02')

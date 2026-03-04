@@ -33,6 +33,10 @@ def _init_spark():
              .config("spark.driver.maxResultSize", "2g")
              .config("spark.sql.adaptive.enabled", "true")
              .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
+             .config("spark.driver.extraJavaOptions",
+                                                "--add-opens=java.base/java.nio=ALL-UNNAMED") 
+             .config("spark.executor.extraJavaOptions",
+                                                "--add-opens=java.base/java.nio=ALL-UNNAMED")           
              .enableHiveSupport().getOrCreate())
 
     # .config("spark.sql.parquet.compression.codec", "lz4")
