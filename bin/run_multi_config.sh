@@ -32,6 +32,7 @@ iterations=(
 #  "recall_als_2603_hp_n2v_dim_16"
 #  "recall_als_2603_hp_n2v_iter_100"
 #  "recall_als_2603_hp_n2v_iter_50"
+  "recall_als_2603_hp_n2v_window_5"
 #  "recall_als_2603_hp_n2v_window_10"
 #  "recall_als_2603_hp_n2v_window_20"
 )
