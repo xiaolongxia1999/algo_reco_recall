@@ -51,7 +51,7 @@ for iteration in "${iterations[@]}"; do
     src/recall/day_recall_workflow_debug.py \
     --iteration ${iteration} \
     --dt ${dt} \
-    >> $ROOT_DIR/log/bc/${iteration}.log 2>&1
+    >> $ROOT_DIR/log/okey/hp/${iteration}.log 2>&1
     echo "run iteration ${iteration} done!"
 
     # 如果 Python 脚本失败，输出错误信息并继续
