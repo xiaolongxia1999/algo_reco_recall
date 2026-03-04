@@ -11,8 +11,8 @@ ROOT_DIR=${HOME}/algo_reco_recall
 conda activate muslim_recall
 
 cd $ROOT_DIR
-git checkout dev-muslim
-git pull
+git checkout dev-okey
+#git pull
 
 
 # 参数定义

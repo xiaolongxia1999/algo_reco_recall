@@ -7,7 +7,7 @@ data:
     click_ts_col: "inroom_ts"
     click_col:
   interest_expr:                  # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
-  sample_days: 1                  # 近N天用户行为日志，越大，有召回结果的用户越多
+  sample_days: 7                  # 近N天用户行为日志，越大，有召回结果的用户越多
 
 # ALS训练、评估配置
 als:
@@ -22,7 +22,7 @@ als:
     giftamount: 0.0
     giftvalue: 0.0
   rank: 16   # 隐向量维度
-  max_iter: 1 # todo: 换成100
+  max_iter: 20 # todo: 换成100
   reg_param: 0.01
   test_ratio: 0.0           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
   rating_col: "rating"
@@ -34,7 +34,7 @@ node2vec:
   window: 50
   min_count: 1
   workers: 4
-  epochs: 1
+  epochs: 20
 
 route:
   ucf:
