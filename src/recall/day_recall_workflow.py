@@ -335,7 +335,7 @@ def run(iteration, dt):
     # log.logger.info("start write hive...")
     # load_and_save(iteration, dt)
     # log.logger.info("write hive done!")
-    # remove_persist()
+    remove_persist()
     # log.logger.info("Finished all task!")
     #
     # gen_alarm(metric_path, ['recall'])
