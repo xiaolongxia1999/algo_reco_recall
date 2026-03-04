@@ -106,8 +106,8 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
     dtrain, dtest = index_df.randomSplit([1 - test_ratio, test_ratio])
 
     user_col_cvt, item_col_cvt = output_cols[0], output_cols[1]
-    als = ALS(rank=rank, maxIter=max_iter, regParam=reg_param, userCol=user_col_cvt, itemCol=item_col_cvt,
-              ratingCol=rating_col, coldStartStrategy=cold_start_strategy, alpha=alpha, seed=seed)
+    als = ALS(rank=int(rank), maxIter=int(max_iter), regParam=float(reg_param), userCol=user_col_cvt, itemCol=item_col_cvt,
+              ratingCol=rating_col, coldStartStrategy=cold_start_strategy, alpha=float(alpha), seed=int(seed))
     model = als.fit(dtrain)
 
     def evaluate(model, trainset, testset):

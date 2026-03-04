@@ -20,7 +20,7 @@ def train(item_sequences, w2v_params):
 def n2v(df, col, n2v_params, output_cols, biz_name, seed=1024):
     df = df.select(col)
     item_sequences = df.rdd.map(lambda row: row[col]).collect()
-    n2v_params['seed'] = seed
+    n2v_params['seed'] = int(seed)
     vectors = train(item_sequences, n2v_params)
 
     vec_list = [(k, v.tolist()) for k,v in vectors.items()]
