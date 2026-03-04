@@ -44,7 +44,7 @@ for iteration in "${iterations[@]}"; do
         start run
           iteration is [${iteration}]
           dt is [${dt}]
-        logfile: log/bc/${iteration}.log
+        logfile: log/okey/hp/${iteration}.log
     """
     # 跑模型
     PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src $PYSPARK_PYTHON \
@@ -60,5 +60,5 @@ for iteration in "${iterations[@]}"; do
     fi
 done
 
-# nohup bash bin/run_multi_config.sh >> log/log.run_multi_config.log 2>&1 &
-# tail -f log/log.run_multi_config.log -n 500
+# nohup bash bin/run_multi_config.sh >> log/okey/hp/log.run_multi_config.log 2>&1 &
+# tail -f log/okey/hp/log.run_multi_config.log -n 500
