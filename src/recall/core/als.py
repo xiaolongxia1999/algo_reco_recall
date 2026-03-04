@@ -12,6 +12,7 @@ import pandas as pd
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
+from pyspark.sql.types import StringType
 from pyspark.sql.window import Window
 from pyspark.ml.evaluation import RegressionEvaluator
 from pyspark.ml.recommendation import ALS
@@ -41,6 +42,8 @@ def action_score_aggregate(df, weights={}, output_col='rating'):
 
 
 def convert_to_long(df, input_cols, suffix='_index'):
+    # for col in input_cols:
+    #     df = df.withColumn(col, F.col(col).cast(StringType()))
     output_cols = [c + suffix for c in input_cols]
     indexer = StringIndexer(inputCols=input_cols, outputCols=output_cols,handleInvalid="keep")
     model = indexer.fit(df)
@@ -96,7 +99,9 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
     # test_ratio = 0.05           # 不适合太大，这部分拿不到向量
 
     # id转换成bigint
+
     index_df, m_indexer, output_cols = convert_to_long(df_ratings, input_cols=[user_col, item_col])
+    dtypes = dict(df_ratings.dtypes)
 
     dtrain, dtest = index_df.randomSplit([1 - test_ratio, test_ratio])
 
@@ -140,6 +145,9 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
 
         user_vec_back = u_idx_back.transform(user_vec).select(user_col, 'features')
         item_vec_back = i_idx_back.transform(item_vec).select(item_col, 'features')
+
+        user_vec_back = user_vec_back.withColumn(user_col, F.col(user_col).cast(dtypes[user_col]))
+        item_vec_back = item_vec_back.withColumn(item_col, F.col(item_col).cast(dtypes[item_col]))
         return user_vec_back, item_vec_back
 
     user_vec, item_vec = get_vectors(model)

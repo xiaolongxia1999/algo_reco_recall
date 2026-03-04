@@ -13,7 +13,7 @@ import shutil
 import numpy as np
 import pandas as pd
 import polars as pl
-from pyspark.sql import functions as F
+from pyspark.sql import functions as F, SparkSession
 
 from spark_util import _init_spark
 from recall.core.als import get_user_item_embedding, action_score_aggregate
@@ -34,18 +34,29 @@ from utils.alarm_util import gen_alarm
 from utils import common_util
 
 
+# def _parse_args():
+#     """解析输入参数"""
+#     parser = argparse.ArgumentParser()
+#     parser.add_argument('--iteration',type=str, required=True, help='迭代版本，示例: recall_als_2507')
+#     parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
+#     parser.add_argument('--reload_datasource', action='store_true', help='是否重载数据')
+#     parser.add_argument('--restore', action='store_true', help='恢复最后一步:写入数据,必须制定metric path')
+#     parser.add_argument('--metric_path', type=str, required=False, help='各召回评估指标路径')
+#
+#     args = parser.parse_args()
+#     return args
+
 def _parse_args():
     """解析输入参数"""
     parser = argparse.ArgumentParser()
-    parser.add_argument('--iteration',type=str, required=True, help='迭代版本，示例: recall_als_2507')
-    parser.add_argument('--dt', type=str, required=True, help='任务执行日期')
+    parser.add_argument('--iteration',type=str, required=False, help='迭代版本，示例: recall_als_2507')
+    parser.add_argument('--dt', type=str, required=False, help='任务执行日期')
     parser.add_argument('--reload_datasource', action='store_true', help='是否重载数据')
     parser.add_argument('--restore', action='store_true', help='恢复最后一步:写入数据,必须制定metric path')
     parser.add_argument('--metric_path', type=str, required=False, help='各召回评估指标路径')
 
     args = parser.parse_args()
     return args
-
 
 def _log_args():
     """打印输入参数"""
@@ -99,39 +110,50 @@ def _read_config(iteration=None, read_common=False):
 
 
 def get_user_history(df, user_col, item_col, rating_col, time_col):
-    df = df.fillna('-', subset=[time_col])
+    df = df.fillna(0, subset=[time_col])
 
     from pyspark.sql import Window
     window = Window.partitionBy(user_col).orderBy(F.col(time_col).desc())
     # collect_list不保证原排序,需要先用window函数指定顺序,再聚合
     df = df.withColumn('rank', F.row_number().over(window))
 
-    def collect_sorted_items(pdf):
-        key = pdf.iloc[0][user_col]
-        pdf.sort_values(by="rank", ascending=True, inplace=True)
-        items = pdf[item_col].tolist()
-        ratings = pdf[rating_col].tolist()
-        time_list = pdf[time_col].tolist()
-        return pd.DataFrame({
-            user_col: [key],
-            "item_list": [items],
-            rating_col: ratings,
-            time_col: time_list
-        })
+    handle_cols = [user_col, item_col, rating_col, time_col]
 
-    handle_cols = [item_col, rating_col, time_col]
-    schema = []
-    for field in df.schema:
-        name = field.name
-        if name in handle_cols:
-            dtype = field.dataType.simpleString()
-            if name == user_col:
-                type_str = f'{name} {dtype}'
-            else:
-                type_str = f'{name} array<{dtype}>'
-            schema.append(type_str)
-    output_schema = ','.join(schema)
-    df_user_hist = df.groupBy(user_col).applyInPandas(collect_sorted_items, schema=output_schema)
+    df_user_hist = df.withColumn("bundle", F.struct("rank", *handle_cols)) \
+        .groupBy(user_col) \
+        .agg(F.array_sort(F.collect_list("bundle")).alias("sorted_bundles")) \
+        .select(
+            user_col,
+            F.col(f"sorted_bundles.{item_col}").alias(item_col),
+            F.col(f"sorted_bundles.{time_col}").alias(time_col),
+            F.col(f"sorted_bundles.{rating_col}").alias(rating_col)
+    )
+
+
+    # def collect_sorted_items(pdf):
+    #     key = pdf.iloc[0][user_col]
+    #     pdf.sort_values(by="rank", ascending=True, inplace=True)
+    #     items = pdf[item_col].tolist()
+    #     ratings = pdf[rating_col].tolist()
+    #     time_list = pdf[time_col].tolist()
+    #     values = [[key, items, ratings, time_list]]
+    #     return pd.DataFrame(values, columns=handle_cols)
+    #
+    # schema = {}
+    # for field in df.schema:
+    #     name = field.name
+    #     if name in handle_cols:
+    #         dtype = field.dataType.simpleString()
+    #         if name == user_col:
+    #             type_str = f'{name} {dtype}'
+    #         else:
+    #             type_str = f'{name} array<{dtype}>'
+    #         schema[name] = type_str
+    # schema1 = [schema[i] for i in handle_cols]
+    # output_schema = ','.join(schema1)
+    # df_user_hist = df.groupBy(user_col).applyInPandas(collect_sorted_items, schema=output_schema)
+
+    df_user_hist = df_user_hist.withColumnRenamed(item_col, 'item_list')
     return df_user_hist
 
 
@@ -201,26 +223,34 @@ def run(iteration, dt):
         os.makedirs(data_path, exist_ok=True)
     _prepare()
 
-    def load_data():
-        path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
-        with open(path, 'r') as f:
-            sql = f.read()
-            for i in ['start', 'end']:
-                v = dt_range[i]
-                sql = sql.replace('{{'+i+'}}', v)
-            f.close()
-        log.logger.info("start load data...")
+    # def load_data():
+    #     path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
+    #     with open(path, 'r') as f:
+    #         sql = f.read()
+    #         for i in ['start', 'end']:
+    #             v = dt_range[i]
+    #             sql = sql.replace('{{'+i+'}}', v)
+    #         f.close()
+    #     log.logger.info("start load data...")
+    #
+    #     doris_cfg = _read_config(read_common=True).doris
+    #     db = doris_cfg.database
+    #     helper = DorisHelper(spark, doris_cfg)
+    #     input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
+    #     if filter_expr:
+    #         input_df = input_df.where(filter_expr)
+    #     log.logger.info(f"input data count: {input_df.count()}")
+    #     return input_df
 
-        doris_cfg = _read_config(read_common=True).doris
-        db = doris_cfg.database
-        helper = DorisHelper(spark, doris_cfg)
-        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
-        if filter_expr:
-            input_df = input_df.where(filter_expr)
-        log.logger.info(f"input data count: {input_df.count()}")
-        return input_df
+    def load_data():
+        path = '/Users/yalla/PycharmProjects/algo_reco_recall/data/okey/test_data.xlsx'
+        pdf = pd.read_excel(path).drop(columns=['dt'])
+        cols = pdf.columns.tolist()
+        df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
+        return df
 
     input_df = load_data()
+
     log.logger.info("load data done!")
 
     # 行为分聚合.按user、item、session聚合：对某个user，每个session下，item各行为按权重求和
@@ -380,13 +410,22 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    try:
-        if not args.restore:
-            run(args.iteration, args.dt)
-        else:
-            restore_save(args.iteration, args.dt, args.metric_path)
-    except Exception as e:
-        log.logger.error(e)
-        gen_alarm(None, ['recall'])
+    # try:
+    #     if not args.restore:
+    #         run(args.iteration, args.dt)
+    #     else:
+    #         restore_save(args.iteration, args.dt, args.metric_path)
+    # except Exception as e:
+    #     log.logger.error(e)
+    #     gen_alarm(None, ['recall'])
 
-    # load_and_save('recall_als_2507', '2026-02-02')
+    # os.environ['JAVA_HOME'] = '/Users/yalla/.sdkman/candidates/java/8.0.452.fx-zulu'
+    spark = SparkSession.builder.master('local[*]') \
+                                        .config("spark.driver.extraJavaOptions",
+                                                "--add-opens=java.base/java.nio=ALL-UNNAMED") \
+                                        .config("spark.executor.extraJavaOptions",
+                                                "--add-opens=java.base/java.nio=ALL-UNNAMED") \
+                                        .getOrCreate()
+    # print("JVM Java Version:", spark._jvm.java.lang.System.getProperty("java.version"))
+    # spark.conf.set("spark.sql.execution.arrow.pyspark.enabled", "false")
+    run('recall_als_2603', '2026-03-02')

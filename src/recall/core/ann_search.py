@@ -73,9 +73,10 @@ def distribute_ann_search_faiss(df, top_n, id_col, recall_partition, feature_col
     ids_broadcast = df.sparkSession.sparkContext.broadcast(ids)
     print(f"index memory size: {sys.getsizeof(vectors_bytes)/1024**2:.1f}MB")
 
+    id_dtype = df.schema[id_col].dataType
     schema = T.StructType([
-        T.StructField(id_col, T.StringType()),
-        T.StructField(similar_id_col, T.StringType()),
+        T.StructField(id_col, id_dtype),
+        T.StructField(similar_id_col, id_dtype),
         T.StructField(similar_score_col, T.FloatType()),
         T.StructField("rank", T.IntegerType())
     ])
@@ -112,6 +113,9 @@ def distribute_ann_search_faiss(df, top_n, id_col, recall_partition, feature_col
             similar_score_col: sim_score_list,
             'rank': rank_list
         })
+
+    # schema = f'{id_col} bigint,{similar_id_col} bigint,{similar_score_col} double,rank bigint'
+    # df1 = df.groupby("partition").applyInPandas(find_similar, schema=schema)
 
     # 查找topN相似embedding
     find_similar_udf = pandas_udf(schema, PandasUDFType.GROUPED_MAP)(find_similar)
