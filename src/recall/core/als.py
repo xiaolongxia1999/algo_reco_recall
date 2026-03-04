@@ -85,7 +85,7 @@ def recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col,
 
 
 def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1, reg_param=0.01,
-                         test_ratio=0.05, rating_col="rating", cold_start_strategy="drop",biz_name=None, seed=1024):
+                         test_ratio=0.05, rating_col="rating", cold_start_strategy="drop",biz_name=None, alpha=1.0, seed=1024):
 
     # rank = 10   # 隐向量维度
     # max_iter = 1
@@ -107,7 +107,7 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
 
     user_col_cvt, item_col_cvt = output_cols[0], output_cols[1]
     als = ALS(rank=rank, maxIter=max_iter, regParam=reg_param, userCol=user_col_cvt, itemCol=item_col_cvt,
-              ratingCol=rating_col, coldStartStrategy=cold_start_strategy, seed=seed)
+              ratingCol=rating_col, coldStartStrategy=cold_start_strategy, alpha=alpha, seed=seed)
     model = als.fit(dtrain)
 
     def evaluate(model, trainset, testset):

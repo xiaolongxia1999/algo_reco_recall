@@ -27,6 +27,7 @@ als:
   test_ratio: 0.0           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
   rating_col: "rating"
   cold_start_strategy: "drop"
+  alpha: 1.0
 
 # node2vec训练参数
 node2vec:

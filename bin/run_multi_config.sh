@@ -18,16 +18,20 @@ git checkout dev-okey
 # 参数定义
 dt='2026-03-01'
 iterations=(
-  "recall_als_2603_base_als"
-  "recall_als_2603_base_n2v"
-  "recall_als_2603_hp_als_iter_100"
-  "recall_als_2603_hp_als_iter_50"
-  "recall_als_2603_hp_als_rank_8"
-  "recall_als_2603_hp_n2v_dim_16"
-  "recall_als_2603_hp_n2v_iter_100"
-  "recall_als_2603_hp_n2v_iter_50"
-  "recall_als_2603_hp_n2v_window_10"
-  "recall_als_2603_hp_n2v_window_20"
+#  "recall_als_2603_base_als"
+#  "recall_als_2603_base_n2v"
+#  "recall_als_2603_hp_als_iter_100"
+#  "recall_als_2603_hp_als_iter_50"
+#  "recall_als_2603_hp_als_rank_8"
+  "recall_als_2603_hp_als_v1_alpha_10"
+  "recall_als_2603_hp_als_v1_alpha_40"
+  "recall_als_2603_hp_als_v1_reg_0u1"
+  "recall_als_2603_hp_als_v1_reg_0u5"
+#  "recall_als_2603_hp_n2v_dim_16"
+#  "recall_als_2603_hp_n2v_iter_100"
+#  "recall_als_2603_hp_n2v_iter_50"
+#  "recall_als_2603_hp_n2v_window_10"
+#  "recall_als_2603_hp_n2v_window_20"
 )
 
 echo "check arguments..."

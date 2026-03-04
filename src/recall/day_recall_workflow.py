@@ -199,6 +199,7 @@ def run(iteration, dt):
     reg_param = float(als_cfg.reg_param)
     test_ratio = float(als_cfg.test_ratio)
     cold_start_strategy = als_cfg.cold_start_strategy
+    alpha = als_cfg.alpha
 
     n2v_params = cfg.node2vec
 
@@ -291,7 +292,7 @@ def run(iteration, dt):
     log.logger.info("build rating matrix done!")
 
     u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
-                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy,biz_name=biz_name, seed=seed)
+                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy,biz_name=biz_name, alpha=alpha, seed=seed)
     log.logger.info(f"train als done!")
 
     #
