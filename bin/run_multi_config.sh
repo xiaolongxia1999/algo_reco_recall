@@ -20,7 +20,8 @@ dt='2026-03-01'
 iterations=(
 #  "recall_als_2603_base_als"
 #  "recall_als_2603_base_n2v"
-  "recall_als_2603_base_n2v_normal"
+#  "recall_als_2603_base_n2v_normal"
+  "recall_als_2603_base_n2vn"
 #  "recall_als_2603_hp_als_iter_100"
 #  "recall_als_2603_hp_als_iter_50"
 #  "recall_als_2603_hp_als_rank_1"
@@ -41,7 +42,14 @@ iterations=(
 #  "recall_als_2603_hp_n2v_iter_50"
 #  "recall_als_2603_hp_n2v_window_5"
 #  "recall_als_2603_hp_n2v_window_10"
-#  "recall_als_2603_hp_n2v_window_20"
+  "recall_als_2603_hp_n2v_window_20"
+  "recall_als_2603_hp_n2vn_dim_8"
+  "recall_als_2603_hp_n2vn_dim_32"
+  "recall_als_2603_hp_n2vn_iter_20"
+  "recall_als_2603_hp_n2vn_mincount_1"
+  "recall_als_2603_hp_n2vn_p_2"
+  "recall_als_2603_hp_n2vn_q_0u5"
+  "recall_als_2603_hp_n2vn_wl_40"
 )
 
 echo "check arguments..."

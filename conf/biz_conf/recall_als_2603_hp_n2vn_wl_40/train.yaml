@@ -1,0 +1,74 @@
+data:
+  sql_file: sample_action_d
+  input_cols:
+    user_col: "userid"
+    item_col: "roomid"
+    exposure_ts_col:
+    click_ts_col: "inroom_ts"
+    click_col:
+  interest_expr:                  # 用户兴趣的过滤条件，确定用户感兴趣的行为历史
+  sample_days: 30                  # 近N天用户行为日志，越大，有召回结果的用户越多
+
+# ALS训练、评估配置
+als:
+  user_col: "userid"
+  item_col: "roomid"
+  weights:
+    is_inroom: 1.0           # 评分矩阵的权重(各label加权), k:列名; value: 权重
+    is_onmic: 3.0
+    is_text: 0.1
+    is_send_gift: 5.0
+    giftcount: 0.0
+    giftamount: 0.0
+    giftvalue: 0.0
+  rank: 2   # 隐向量维度
+  max_iter: 1 # todo: 换成100
+  reg_param: 0.01
+  test_ratio: 0.0           # 不适合太大，这部分拿不到向量.todo: ratio>0时，会导致推荐列表得分为NaN。（原因：测试集没过als，拿不到向量）
+  rating_col: "rating"
+  cold_start_strategy: "drop"
+  alpha: 1.0
+
+# node2vec训练参数
+node2vec:
+  vector_size: 16
+  window: 5
+  min_count: 5
+  workers: 4
+  epochs: 10
+  walk_length: 40   # 每条游走长度
+  num_walks: 10     # 每个节点游走次数
+  p: 1.0            # return 参数
+  q: 1.0            # in-out 参数
+
+route:
+  ucf:
+    name: 'ucf'
+    ann_search:
+      top_n: 10
+    limit: 100  # 最近n条点击过的item
+  icf:
+    name: 'icf'
+    ann_search:
+      top_n: 10
+    limit: 100
+    recent_n: 50  # 最近n条点击过的item
+  node2vec:
+    name: 'node2vec'
+    ann_search:
+      top_n: 10
+    limit: 100
+    recent_n: 50  # 最近n条点击过的item
+
+save:
+  table: ai_muslim.ai_muslim_algo_rec_recall_post_list
+  middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
+  output_cols:
+    - userid
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+  partition_col: 'dt'
+
+seed: 1024
