@@ -20,7 +20,7 @@ from recall.core.als import get_user_item_embedding, action_score_aggregate
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
-from recall.core.word2vec import n2v
+from recall.core.word2vec import node2vec_graph
 from conf.system import PathConfig
 from recall.core import data_loader
 from recall.core import metric
@@ -299,8 +299,8 @@ def run(iteration, dt):
     df_behavior = get_user_history(df_scores, user_col, item_col, rating_col, time_col=ts_col)
     log.logger.info("get user behavior history done!")
 
-    # todo:确认是否需要按item去重, n2v训练采用node2vec试试, 同质性、结构性
-    i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'], biz_name=biz_name, seed=seed)
+    # todo:确认是否需要按item去重, n2v训练采用标准node2vec算法（图+有偏随机游走+Skip-Gram）
+    i_emb_n2v_path = node2vec_graph(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'], biz_name=biz_name, seed=seed)
     log.logger.info(f"train node2vec done!")
 
     u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark, biz_name=biz_name)

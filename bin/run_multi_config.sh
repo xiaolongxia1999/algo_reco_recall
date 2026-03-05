@@ -20,6 +20,7 @@ dt='2026-03-01'
 iterations=(
 #  "recall_als_2603_base_als"
 #  "recall_als_2603_base_n2v"
+  "recall_als_2603_base_n2v_normal"
 #  "recall_als_2603_hp_als_iter_100"
 #  "recall_als_2603_hp_als_iter_50"
 #  "recall_als_2603_hp_als_rank_1"
@@ -29,8 +30,8 @@ iterations=(
 #  "recall_als_2603_hp_als_rank_4"
 #  "recall_als_2603_hp_als_rank_6"
 #  "recall_als_2603_hp_als_rank_8"
-  "recall_als_2603_hp_als_rate_action1"
-  "recall_als_2603_hp_als_rate_inroom1"
+#  "recall_als_2603_hp_als_rate_action1"
+#  "recall_als_2603_hp_als_rate_inroom1"
 #  "recall_als_2603_hp_als_v1_alpha_10"
 #  "recall_als_2603_hp_als_v1_alpha_40"
 #  "recall_als_2603_hp_als_v1_reg_0u1"
