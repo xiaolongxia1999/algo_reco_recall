@@ -237,53 +237,53 @@ def run(iteration, dt):
         os.makedirs(data_path, exist_ok=True)
     _prepare()
 
-    def load_data():
-        path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
-        with open(path, 'r') as f:
-            sql = f.read()
-            for i in ['start', 'end']:
-                v = dt_range[i]
-                sql = sql.replace('{{'+i+'}}', v)
-            f.close()
-        log.logger.info("start load data...")
-
-        doris_cfg = _read_config(read_common=True).doris
-        db = doris_cfg.database
-        helper = DorisHelper(spark, doris_cfg)
-        input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
-        if filter_expr:
-            input_df = input_df.where(filter_expr)
-        log.logger.info(f"input data count: {input_df.count()}")
-        return input_df
-
     # def load_data():
-    #     path = '/Users/yalla/PycharmProjects/algo_reco_recall/data/okey/test_data.xlsx'
-    #     pdf = pd.read_excel(path).drop(columns=['dt'])
-    #     cols = pdf.columns.tolist()
-    #     df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
-    #     return df
-    #
-    # input_df = load_data()
-    # log.logger.info("load data done!")
+    #     path = os.path.join(PathConfig.SQL_DIR, f'{data_cfg.sql_file}.sql')
+    #     with open(path, 'r') as f:
+    #         sql = f.read()
+    #         for i in ['start', 'end']:
+    #             v = dt_range[i]
+    #             sql = sql.replace('{{'+i+'}}', v)
+    #         f.close()
+    #     log.logger.info("start load data...")
 
-    def load_and_reload():
-        """搜参用"""
-        save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'datasource', f'{start}_{end}')
-        os.makedirs(save_path, exist_ok=True)
+    #     doris_cfg = _read_config(read_common=True).doris
+    #     db = doris_cfg.database
+    #     helper = DorisHelper(spark, doris_cfg)
+    #     input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
+    #     if filter_expr:
+    #         input_df = input_df.where(filter_expr)
+    #     log.logger.info(f"input data count: {input_df.count()}")
+    #     return input_df
 
-        has_files = is_dir_large_enough(save_path, min_size_mb=1)
+    def load_data():
+        path = '/Users/yalla/PycharmProjects/algo_reco_recall/data/okey/test_data.xlsx'
+        pdf = pd.read_excel(path).drop(columns=['dt'])
+        cols = pdf.columns.tolist()
+        df = spark.sparkContext.parallelize(pdf.values.tolist()).toDF(cols)
+        return df
+    
+    input_df = load_data()
+    log.logger.info("load data done!")
 
-        if not has_files:
-            print("目录为空或不存在, 从数据库读取")
-            input_df = load_data()
-            input_df.write.mode('overwrite').option("compression", "zstd").parquet(save_path)
+    # def load_and_reload():
+    #     """搜参用"""
+    #     save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'datasource', f'{start}_{end}')
+    #     os.makedirs(save_path, exist_ok=True)
 
-        input_df = spark.read.parquet(save_path)
-        log.logger.info(f"input data count: {input_df.count()}")
-        return input_df
+    #     has_files = is_dir_large_enough(save_path, min_size_mb=1)
 
-    input_df = load_and_reload()
-    log.logger.info("load and reload data done!")
+    #     if not has_files:
+    #         print("目录为空或不存在, 从数据库读取")
+    #         input_df = load_data()
+    #         input_df.write.mode('overwrite').option("compression", "zstd").parquet(save_path)
+
+    #     input_df = spark.read.parquet(save_path)
+    #     log.logger.info(f"input data count: {input_df.count()}")
+    #     return input_df
+
+    # input_df = load_and_reload()
+    # log.logger.info("load and reload data done!")
 
     # 行为分聚合.按user、item、session聚合：对某个user，每个session下，item各行为按权重求和
     df_scores = action_score_aggregate(input_df, weights, output_col=rating_col)
@@ -302,6 +302,21 @@ def run(iteration, dt):
     # todo:确认是否需要按item去重, n2v训练采用标准node2vec算法（图+有偏随机游走+Skip-Gram）
     i_emb_n2v_path = node2vec_graph(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'], biz_name=biz_name, seed=seed)
     log.logger.info(f"train node2vec done!")
+
+    # 3 路 embedding 降维可视化（ucf/icf/node2vec 各一张图，以 iteration 命名区分版本）
+    from recall.core.embedding_viz import visualize_embeddings
+    sil_scores = {}
+    for name, path, id_c in [('ucf', u_emb_path, user_col), ('icf', i_emb_path, item_col), ('node2vec', i_emb_n2v_path, item_col)]:
+        try:
+            out = visualize_embeddings(path, id_col=id_c, feature_col='features', biz_name=biz_name, iteration=iteration, output_name=name, seed=seed)
+            if out is not None:
+                out_path, sil_score = out
+                sil_scores[name] = sil_score
+                log.logger.info(f"embedding viz [{name}] saved: {out_path}, 轮廓系数: {sil_score:.4f}")
+        except Exception as e:
+            log.logger.warning(f"embedding viz [{name}] failed: {e}")
+    _fmt = lambda x: f"{x:.4f}" if isinstance(x, (int, float)) else "N/A"
+    log.logger.info(f"3路 embedding 轮廓系数: ucf={_fmt(sil_scores.get('ucf'))}, icf={_fmt(sil_scores.get('icf'))}, node2vec={_fmt(sil_scores.get('node2vec'))}")
 
     u_similar_path = distribute_ann_search_faiss(u_emb_path, top_n=ucf_topn, id_col=user_col, recall_partition=ucf_route, feature_col='features', spark=spark, biz_name=biz_name)
     i_similar_path = distribute_ann_search_faiss(i_emb_path, top_n=icf_topn, id_col=item_col, recall_partition=icf_route, feature_col='features', spark=spark, biz_name=biz_name)
@@ -442,15 +457,15 @@ if __name__ == '__main__':
     args = _parse_args()
     _log_args()
 
-    try:
-        if not args.restore:
-            run(args.iteration, args.dt)
-        else:
-            restore_save(args.iteration, args.dt, args.metric_path)
-    except Exception as e:
-        log.logger.error(e)
-        gen_alarm(None, ['recall'])
+    # try:
+    #     if not args.restore:
+    #         run(args.iteration, args.dt)
+    #     else:
+    #         restore_save(args.iteration, args.dt, args.metric_path)
+    # except Exception as e:
+    #     log.logger.error(e)
+    #     gen_alarm(None, ['recall'])
 
-    # os.environ['OBJC_DISABLE_INITIALIZE_FORK_SAFETY'] = 'YES'
-    # spark = SparkSession.builder.master('local[*]').getOrCreate()
-    # run('recall_als_2603_base_als', '2026-03-01')
+    os.environ['OBJC_DISABLE_INITIALIZE_FORK_SAFETY'] = 'YES'
+    spark = SparkSession.builder.master('local[*]').getOrCreate()
+    run('recall_als_2603_base_als', '2026-03-01')

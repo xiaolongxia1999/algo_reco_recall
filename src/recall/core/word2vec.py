@@ -126,6 +126,148 @@ def node2vec_graph(df, col, n2v_params, output_cols, biz_name, seed=1024):
     return save_path
 
 
+def node2vec_graph_from_edges(df, u_col='user_id', v_col='friend_id', weight_col='weight',
+                              n2v_params=None, output_cols=None, biz_name='okey', output_name='potential_friend_n2v',
+                              seed=1024):
+    """
+    从边列表构建有向加权图，运行 Node2Vec 训练 embedding。
+    适用于 sample_potential_friend_d 等 (user_id, friend_id, weight) 格式数据。
+
+    :param df: Spark DataFrame，需含 u_col, v_col, weight_col
+    :param u_col: 源节点列名
+    :param v_col: 目标节点列名
+    :param weight_col: 边权重列名
+    :param n2v_params: node2vec 参数字典
+    :param output_cols: 输出列 [id_col, 'features']，默认 ['node_id', 'features']
+    :param biz_name: 业务名
+    :param output_name: 输出子目录名
+    :param seed: 随机种子
+    :return: embedding parquet 保存路径
+    """
+    try:
+        from node2vec import Node2Vec
+        import networkx as nx
+    except ImportError as e:
+        raise ImportError(
+            "node2vec_graph_from_edges 需要 node2vec 和 networkx，请执行: pip install node2vec networkx"
+        ) from e
+
+    n2v_params = n2v_params or {}
+    output_cols = output_cols or ['node_id', 'features']
+
+    # 收集边数据（可转为 pandas 或 collect）
+    pdf = df.select(u_col, v_col, weight_col).toPandas()
+    if pdf.empty:
+        raise ValueError("边列表为空，请检查数据")
+
+    G = nx.DiGraph()
+    for _, row in pdf.iterrows():
+        u, v, w = str(row[u_col]), str(row[v_col]), float(row[weight_col])
+        if u != v and w > 0:
+            if G.has_edge(u, v):
+                G[u][v]['weight'] += w
+            else:
+                G.add_edge(u, v, weight=w)
+
+    if G.number_of_nodes() == 0:
+        raise ValueError("从边列表构建的图为空，请检查数据")
+
+    dimensions = int(n2v_params.get('vector_size', 32))
+    walk_length = int(n2v_params.get('walk_length', 80))
+    num_walks = int(n2v_params.get('num_walks', 10))
+    p = float(n2v_params.get('p', 1.0))
+    q = float(n2v_params.get('q', 1.0))
+    workers = int(n2v_params.get('workers', 4))
+    window = int(n2v_params.get('window', 10))
+    min_count = int(n2v_params.get('min_count', 1))
+    epochs = int(n2v_params.get('epochs', 10))
+
+    n2v_model = Node2Vec(
+        G,
+        dimensions=dimensions,
+        walk_length=walk_length,
+        num_walks=num_walks,
+        p=p,
+        q=q,
+        workers=workers,
+        seed=int(seed),
+        quiet=True,
+        weight_key='weight',
+    )
+    model = n2v_model.fit(window=window, min_count=min_count, epochs=epochs, seed=int(seed))
+
+    vectors = {str(node): model.wv[node].tolist() for node in model.wv.index_to_key}
+    vec_list = [(k, v) for k, v in vectors.items()]
+
+    spark = df.sparkSession
+    df_vec = spark.sparkContext.parallelize(vec_list).toDF(output_cols)
+    save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors', output_name)
+    df_vec.write.format('parquet').mode('overwrite').save(save_path)
+    print(f"train node2vec (from edges) done! save path: {save_path}")
+    return save_path
+
+
+def node2vec_graph_from_edges_pandas(pdf, u_col='user_id', v_col='friend_id', weight_col='weight',
+                                     n2v_params=None, output_cols=None, biz_name='okey', output_name='potential_friend_n2v',
+                                     seed=1024):
+    """
+    从 pandas 边列表构建有向加权图，运行 Node2Vec。不依赖 Spark，用于本地测试。
+    """
+    try:
+        from node2vec import Node2Vec
+        import networkx as nx
+        import pandas as pd
+    except ImportError as e:
+        raise ImportError("需要 node2vec、networkx、pandas") from e
+
+    n2v_params = n2v_params or {}
+    output_cols = output_cols or ['node_id', 'features']
+
+    if pdf.empty:
+        raise ValueError("边列表为空")
+    for c in [u_col, v_col, weight_col]:
+        if c not in pdf.columns:
+            raise ValueError(f"缺少列 {c}")
+
+    G = nx.DiGraph()
+    for _, row in pdf.iterrows():
+        u, v, w = str(row[u_col]), str(row[v_col]), float(row[weight_col])
+        if u != v and w > 0:
+            if G.has_edge(u, v):
+                G[u][v]['weight'] += w
+            else:
+                G.add_edge(u, v, weight=w)
+
+    if G.number_of_nodes() == 0:
+        raise ValueError("图为空")
+
+    dimensions = int(n2v_params.get('vector_size', 32))
+    walk_length = int(n2v_params.get('walk_length', 80))
+    num_walks = int(n2v_params.get('num_walks', 10))
+    p = float(n2v_params.get('p', 1.0))
+    q = float(n2v_params.get('q', 1.0))
+    workers = int(n2v_params.get('workers', 4))
+    window = int(n2v_params.get('window', 10))
+    min_count = int(n2v_params.get('min_count', 1))
+    epochs = int(n2v_params.get('epochs', 10))
+
+    n2v_model = Node2Vec(
+        G, dimensions=dimensions, walk_length=walk_length, num_walks=num_walks,
+        p=p, q=q, workers=workers, seed=int(seed), quiet=True, weight_key='weight',
+    )
+    model = n2v_model.fit(window=window, min_count=min_count, epochs=epochs, seed=int(seed))
+
+    vectors = {str(node): model.wv[node].tolist() for node in model.wv.index_to_key}
+    out_df = pd.DataFrame([(k, v) for k, v in vectors.items()], columns=output_cols)
+
+    save_dir = os.path.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors', output_name)
+    os.makedirs(save_dir, exist_ok=True)
+    save_path = os.path.join(save_dir, 'part-00000.parquet')
+    out_df.to_parquet(save_path, index=False)
+    print(f"train node2vec (from edges, pandas) done! save path: {save_path}")
+    return save_dir
+
+
 if __name__ == '__main__':
     from spark_util import _init_spark
     spark = _init_spark()
