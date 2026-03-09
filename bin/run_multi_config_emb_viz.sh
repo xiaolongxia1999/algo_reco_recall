@@ -20,8 +20,12 @@ dt='2026-03-01'
 iterations=(
   "potential_friend_base"
   "potential_friend_base_d14"
+  "potential_friend_base_iter20"
+  "potential_friend_base_numwalks20"
   "potential_friend_base_p2"
   "potential_friend_base_q0u5"
+  "potential_friend_base_walklength_40"
+  "potential_friend_base_window5"
 )
 
 echo "check arguments..."
