@@ -1,11 +1,11 @@
 # 潜在好友 Node2Vec 训练配置
 data:
   sql_file: sample_potential_friend_d
-  sample_days: 1   # 读取近 N 天数据
+  sample_days: 7   # 读取近 N 天数据
 
 node2vec:
   vector_size: 32
-  window: 10
+  window: 5
   min_count: 1
   workers: 4
   epochs: 10

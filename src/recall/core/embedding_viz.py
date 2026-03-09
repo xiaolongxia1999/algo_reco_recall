@@ -61,7 +61,7 @@ def visualize_embeddings(emb_path, id_col='roomid', feature_col='features', biz_
 
     df = pd.read_parquet(emb_path)
     X = np.array(df[feature_col].tolist(), dtype=np.float32)
-
+    
     if len(X) < 4:
         print(f"样本数 {len(X)} 过少，跳过可视化")
         return None
@@ -109,5 +109,5 @@ def visualize_embeddings(emb_path, id_col='roomid', feature_col='features', biz_
     out_path = osp.join(out_dir, f'{output_name}_2d.png')
     plt.savefig(out_path, dpi=150, bbox_inches='tight')
     plt.close()
-    print(f"[embedding viz] 可视化已保存: {out_path}")
+    print(f"[embedding viz] 可视化已保存: {out_path}, 轮廓系数: {sil_score:.4f}, 聚类点数: {n_clusters} ")
     return out_path, sil_score
