@@ -61,7 +61,7 @@ def load_from_local(spark, data_path):
     return df
 
 
-def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg):
+def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data_cfg):
     """
     从 Doris 读取 dt 当天及近 sample_days 天数据。
     各天执行一次 SQL（{{sample_days}}=0 取单日），再将各 DataFrame union。
@@ -75,7 +75,7 @@ def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg):
     df_list = []
     for i in range(sample_days):
         d = date_util.date_minus(dt, i, fmt='%Y-%m-%d')  # dt, dt-1, ..., dt-(sample_days-1)
-        sql = sql_tpl.replace('{{dt}}', d).replace('{{sample_days}}', '0')  # 单日
+        sql = sql_tpl.replace('{{dt}}', d).replace('{{min_onmic_minute}}', data_cfg['min_onmic_minute'])  # 单日
         log.logger.info(f"load potential friend data: day={d} ({i+1}/{sample_days})")
         df_day = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
         df_list.append(df_day)
@@ -109,7 +109,7 @@ def run(iteration, dt, sample_days_override=None, data_path=None):
         if not doris_cfg:
             raise ValueError("common.yaml 中需配置 doris 或 jdbc")
         sql_file = data_cfg['sql_file']
-        df = load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg)
+        df = load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data_cfg)
     if df.count() == 0:
         log.logger.warning("无数据，退出")
         return

@@ -1,0 +1,18 @@
+# 潜在好友 Node2Vec 训练配置
+data:
+  sql_file: sample_potential_friend_d
+  sample_days: 7   # 读取近 N 天数据
+  min_onmic_minute: 30 # 最小共同在麦时长（分钟）
+
+node2vec:
+  vector_size: 32
+  window: 10
+  min_count: 1
+  workers: 4
+  epochs: 10
+  walk_length: 80
+  num_walks: 10
+  p: 1.0
+  q: 1.0
+
+seed: 1024

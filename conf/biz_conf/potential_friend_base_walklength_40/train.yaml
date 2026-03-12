@@ -2,6 +2,7 @@
 data:
   sql_file: sample_potential_friend_d
   sample_days: 7   # 读取近 N 天数据
+  min_onmic_minute: 2 # 最小共同在麦时长（分钟）
 
 node2vec:
   vector_size: 32

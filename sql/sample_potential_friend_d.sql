@@ -67,7 +67,7 @@ with send_gift AS (
             ) t1
             group by user_id_1, user_id_2, dt
         ) t1
-        where onmic_minute > 2
+        where onmic_minute > {{min_onmic_minute}}
         group by user_id_1, user_id_2
     ) t1
 )

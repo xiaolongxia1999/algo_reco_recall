@@ -18,14 +18,19 @@ git checkout dev-okey
 # 参数定义
 dt='2026-03-01'
 iterations=(
-  "potential_friend_base"
-  "potential_friend_base_d14"
-  "potential_friend_base_iter20"
-  "potential_friend_base_numwalks20"
-  "potential_friend_base_p2"
-  "potential_friend_base_q0u5"
-  "potential_friend_base_walklength_40"
-  "potential_friend_base_window5"
+#  "potential_friend_base"
+#  "potential_friend_base_d14"
+#  "potential_friend_base_iter20"
+#  "potential_friend_base_numwalks20"
+#  "potential_friend_base_p2"
+#  "potential_friend_base_q0u5"
+#  "potential_friend_base_walklength_40"
+#  "potential_friend_base_window5"
+  "potential_friend_base_onmic_5min"
+  "potential_friend_base_onmic_10min"
+  "potential_friend_base_onmic_15min"
+  "potential_friend_base_onmic_30min"
+  "potential_friend_base_onmic_60min"
 )
 
 echo "check arguments..."
