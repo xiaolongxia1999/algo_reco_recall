@@ -75,7 +75,7 @@ def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data
     df_list = []
     for i in range(sample_days):
         d = date_util.date_minus(dt, i, fmt='%Y-%m-%d')  # dt, dt-1, ..., dt-(sample_days-1)
-        sql = sql_tpl.replace('{{dt}}', d).replace('{{min_onmic_minute}}', data_cfg['min_onmic_minute'])  # 单日
+        sql = sql_tpl.replace('{{dt}}', d).replace('{{min_onmic_minute}}', str(data_cfg['min_onmic_minute']))  # 单日
         log.logger.info(f"load potential friend data: day={d} ({i+1}/{sample_days})")
         df_day = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
         df_list.append(df_day)
