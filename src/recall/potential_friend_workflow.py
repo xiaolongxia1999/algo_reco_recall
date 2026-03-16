@@ -116,7 +116,7 @@ def run(iteration, dt, sample_days_override=None, data_path=None):
 
     # 2. 按 kind (gift/mic) 分别训练 Node2Vec 并可视化
     # for kind_name in ('gift', 'mic', 'friend'):
-    for kind_name in ('friend'):
+    for kind_name in ['friend']:
         df_kind = df.filter(F.col('kind') == kind_name)
         cnt = df_kind.count()
         if cnt == 0:
