@@ -1,0 +1,19 @@
+# 潜在好友 Node2Vec 搜参配置
+# 参数值为列表时，会遍历该列表进行搜参；单值则固定
+data:
+  sql_file: sample_potential_friend_d
+  sample_days: 7
+  min_onmic_minute: 2
+
+node2vec:
+  vector_size: [32]      # 搜参：16, 32
+  window: 10
+  min_count: 1
+  workers: 4
+  epochs: 10            # 搜参：5, 10
+  walk_length: 80
+  num_walks: 20
+  p: [0.25,0.5,1.0, 2.0, 3.0, 4.0]
+  q: [0.25,0.5,1.0, 2.0, 3.0, 4.0]
+
+seed: 1024

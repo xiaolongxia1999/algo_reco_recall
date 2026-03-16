@@ -1,0 +1,23 @@
+# 潜在好友 Node2Vec 搜参 + 聚类数 n_clusters 搜参
+# embedding_viz.n_clusters 为列表时参与搜参，路径含 nc 参数
+data:
+  sql_file: sample_potential_friend_d
+  sample_days: 7
+  min_onmic_minute: 2
+
+node2vec:
+  vector_size: 16
+  window: 10
+  min_count: 1
+  workers: 4
+  epochs: 10
+  walk_length: 40
+  num_walks: 10
+  p: 1.0
+  q: 1.0
+
+# 聚类可视化参数，n_clusters 为列表时搜参
+embedding_viz:
+  n_clusters: [2,3,4,5,6,7,8,9,10, 15, 20,30,50]
+
+seed: 1024

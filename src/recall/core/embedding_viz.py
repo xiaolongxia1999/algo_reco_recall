@@ -35,6 +35,36 @@ def _reduce_2d(X, method='pca', n_components=2, random_state=42, **kwargs):
     return None
 
 
+def evaluate_silhouette_for_k(emb_path, n_clusters_list, feature_col='features', seed=42):
+    """
+    对 embedding 在多个 k 下做 K-Means 聚类，返回各 k 的轮廓系数。
+    :param emb_path: embedding parquet 路径（目录或文件）
+    :param n_clusters_list: k 列表，如 [5, 10, 20]
+    :param feature_col: 向量列名
+    :param seed: 随机种子
+    :return: {k: silhouette_score}
+    """
+    try:
+        df = pd.read_parquet(emb_path)
+    except Exception:
+        return {}
+    X = np.array(df[feature_col].tolist(), dtype=np.float32)
+    if len(X) < 4:
+        return {}
+
+    n = len(X)
+    scores = {}
+    for k in n_clusters_list:
+        k = int(k)
+        if k < 2 or k >= n:
+            continue
+        kmeans = KMeans(n_clusters=k, random_state=seed, n_init=10)
+        labels = kmeans.fit_predict(X)
+        sil = silhouette_score(X, labels)
+        scores[k] = sil
+    return scores
+
+
 def visualize_embeddings(emb_path, id_col='roomid', feature_col='features', biz_name='okey',
                         n_clusters=None, methods=('pca', 'tsne'), iteration='', output_name='embedding', seed=42):
     """
