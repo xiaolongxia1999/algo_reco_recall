@@ -70,6 +70,18 @@ with send_gift AS (
         where onmic_minute > {{min_onmic_minute}}
         group by user_id_1, user_id_2
     ) t1
+), relation_friend AS (
+    select dt, ffirstaccountid as user_id, fsecondaccountid as friend_id
+    from ods_okey.ods_yallaokey__t_accountfriend_full
+    WHERE dt = '{{dt}}'
+      and fisdeleted = 0
+      and fgrouptype in (2, 3, 4)
+    union all
+    select dt, fsecondaccountid as user_id, ffirstaccountid as friend_id
+    from ods_okey.ods_yallaokey__t_accountfriend_full
+    WHERE dt = '{{dt}}'
+      and fisdeleted = 0
+      and fgrouptype in (2, 3, 4)
 )
 
 select user_id, friend_id, kind, score as weight
@@ -91,6 +103,14 @@ from
           ,onmic_cnt_score + onmic_minute_score as score
           ,'mic' as kind
     from common_onmic
+
+    union all
+
+    select user_id
+          ,friend_id
+          ,1 as score
+          ,'friend' as kind
+    from relation_friend
     ) t1
     group by user_id, friend_id, kind
 ) t1
