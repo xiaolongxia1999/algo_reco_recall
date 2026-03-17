@@ -1,8 +1,8 @@
 # 潜在好友 Node2Vec 搜参 + 聚类数 n_clusters 搜参
 # embedding_viz.n_clusters 为列表时参与搜参，路径含 nc 参数
 data:
-  sql_file: sample_potential_friend_d
-  sample_days: 7
+  sql_file: sample_1v1_potential_friend_d
+  sample_days: 1
   min_onmic_minute: 2
 
 node2vec:
