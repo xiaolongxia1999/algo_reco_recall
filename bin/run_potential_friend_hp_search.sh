@@ -26,7 +26,8 @@ data_path=''
 
 iterations=(
   # "potential_friend_hp_search"
-  "potential_friend_hp_search_ncluster_tiny"
+#  "potential_friend_hp_search_ncluster_tiny"
+  "potential_friend_hp_search_ncluster_tiny_l2"
 )
 
 echo "check arguments..."

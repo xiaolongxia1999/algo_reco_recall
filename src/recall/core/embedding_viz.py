@@ -60,7 +60,7 @@ def evaluate_silhouette_for_k(emb_path, n_clusters_list, feature_col='features',
             continue
         kmeans = KMeans(n_clusters=k, random_state=seed, n_init=10)
         labels = kmeans.fit_predict(X)
-        sil = silhouette_score(X, labels)
+        sil = silhouette_score(X, labels, sample_size=10000)
         scores[k] = sil
     return scores
 

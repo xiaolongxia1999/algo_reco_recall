@@ -7,6 +7,7 @@
 
 import os
 
+import numpy as np
 from gensim.models import Word2Vec
 from conf.system import PathConfig
 
@@ -196,7 +197,13 @@ def node2vec_graph_from_edges(df, u_col='user_id', v_col='friend_id', weight_col
     )
     model = n2v_model.fit(window=window, min_count=min_count, epochs=epochs, seed=int(seed))
 
-    vectors = {str(node): model.wv[node].tolist() for node in model.wv.index_to_key}
+    vectors = {}
+    for node in model.wv.index_to_key:
+        v = np.array(model.wv[node], dtype=np.float32)
+        norm = np.linalg.norm(v)
+        if norm > 1e-8:
+            v = v / norm
+        vectors[str(node)] = v.tolist()
     vec_list = [(k, v) for k, v in vectors.items()]
 
     spark = df.sparkSession
@@ -257,7 +264,13 @@ def node2vec_graph_from_edges_pandas(pdf, u_col='user_id', v_col='friend_id', we
     )
     model = n2v_model.fit(window=window, min_count=min_count, epochs=epochs, seed=int(seed))
 
-    vectors = {str(node): model.wv[node].tolist() for node in model.wv.index_to_key}
+    vectors = {}
+    for node in model.wv.index_to_key:
+        v = np.array(model.wv[node], dtype=np.float32)
+        norm = np.linalg.norm(v)
+        if norm > 1e-8:
+            v = v / norm
+        vectors[str(node)] = v.tolist()
     out_df = pd.DataFrame([(k, v) for k, v in vectors.items()], columns=output_cols)
 
     save_dir = os.path.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors', output_name)

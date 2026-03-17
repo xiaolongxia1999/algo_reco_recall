@@ -14,7 +14,7 @@
             from ods_okey.ods_yallaokey__t_accountfriend_full
             where dt='{{dt}}'
             and fisdeleted=0
-            and fgrouptype in (2,3)
+            and fgrouptype in (2,3,4)
             group by ffirstaccountid, fsecondaccountid
         ) t1
         join
