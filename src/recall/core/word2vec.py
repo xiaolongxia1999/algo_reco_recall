@@ -195,7 +195,9 @@ def node2vec_graph_from_edges(df, u_col='user_id', v_col='friend_id', weight_col
         quiet=True,
         weight_key='weight',
     )
+    print(f"构建图完成")
     model = n2v_model.fit(window=window, min_count=min_count, epochs=epochs, seed=int(seed))
+    print(f"训练完成")
 
     vectors = {}
     for node in model.wv.index_to_key:
@@ -210,7 +212,7 @@ def node2vec_graph_from_edges(df, u_col='user_id', v_col='friend_id', weight_col
     df_vec = spark.sparkContext.parallelize(vec_list).toDF(output_cols)
     save_path = os.path.join(PathConfig.DATA_DIR, biz_name, 'middle', 'vectors', output_name)
     df_vec.write.format('parquet').mode('overwrite').save(save_path)
-    print(f"train node2vec (from edges) done! save path: {save_path}")
+    print(f"训练保存成功,train node2vec (from edges) done! save path: {save_path}")
     return save_path
 
 

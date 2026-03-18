@@ -1,0 +1,22 @@
+# 探索不同最少好友数下 Node2Vec 效果：min_friend_cnt 为列表时，每个 N 生成数据集并训练，
+# 用 n_clusters 列表搜参找最优 k，结束时输出 min_friend_cnt vs 最优轮廓系数 对比表
+data:
+  sql_file: sample_1v1_potential_friend_d
+  sample_days: 1
+  min_friend_cnt: [1,3,5,10,20]   # 列表：对每个 N 生成数据集，SQL 中 {{N}} 替换为 N
+
+node2vec:
+  vector_size: 16
+  window: 10
+  min_count: 1
+  workers: 4
+  epochs: 10
+  walk_length: 80
+  num_walks: 10
+  p: 1.0
+  q: 1.0
+
+embedding_viz:
+  n_clusters: [2,3,4,5,6,7,8,9,10]
+
+seed: 1024

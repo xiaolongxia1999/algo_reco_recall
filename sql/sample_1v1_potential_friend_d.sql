@@ -1,4 +1,5 @@
 -- 用户好友和潜在好友召回
+-- 占位符: {{dt}}, {{N}} 好友数>=N 的用户及其记录被过滤
 -- 前置:
 --      okey_ai.okey_ai_user_action_d
 --      okey_ai.okey_ai_room_user_meanwhile_onmic_detail_d
@@ -8,22 +9,24 @@
 
 
 
--- 送礼
+
 with relation_friend AS (
-    select dt, ffirstaccountid as user_id, fsecondaccountid as friend_id
+    --加好友是双边的，每对好友之间有2条记录；取最近1个月，按(user_id,friend_id)去重
+    select ffirstaccountid as user_id, fsecondaccountid as friend_id
     from ods_okey.ods_yallaokey__t_accountfriend_full
     WHERE dt = '{{dt}}'
+      and fcreatetime >= date_sub('{{dt}}', 1)
       and fisdeleted = 0
       and fgrouptype in (2, 3, 4)
-    union all
-    select dt, fsecondaccountid as user_id, ffirstaccountid as friend_id
-    from ods_okey.ods_yallaokey__t_accountfriend_full
-    WHERE dt = '{{dt}}'
-      and fisdeleted = 0
-      and fgrouptype in (2, 3, 4)
+    group by ffirstaccountid, fsecondaccountid
+),
+user_friend_cnt AS (
+    select user_id, count(1) as friend_cnt
+    from relation_friend
+    group by user_id
 )
 
-select user_id, friend_id, kind, score as weight
+select t.user_id, t.friend_id, t.kind, t.score as weight
 from
 (
     select user_id, friend_id, kind, sum(score) as score
@@ -36,5 +39,7 @@ from
         from relation_friend
     ) t1
     group by user_id, friend_id, kind
-) t1
+) t
+left join user_friend_cnt ufc on t.user_id = ufc.user_id
+where coalesce(ufc.friend_cnt, 0) >= {{N}}
 
