@@ -51,7 +51,8 @@ def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data
     df = df_list[0]
     for df_day in df_list[1:]:
         df = df.union(df_day)
-    log.logger.info(f"union done, total rows: {df.count()}")
+    cnt = df.count()
+    log.logger.info(f"min friend count: {min_friend_cnt}, total rows: {cnt}")
     return df
 
 
