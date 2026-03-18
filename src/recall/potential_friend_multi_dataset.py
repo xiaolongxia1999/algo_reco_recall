@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 多数据集 Node2Vec 训练：探索不同最少好友数(min_friend_cnt)下，Node2Vec 训练效果与轮廓系数变化。
-- 按 min_friend_cnt 生成多个数据集（SQL 中 {{N}} 替换）
-- 每个数据集做 Node2Vec 训练
-- 用不同 k 搜参聚类，找到最大轮廓系数
+- 只读一遍 SQL，加载全量数据
+- 在内存中按多个 min_friend_cnt 过滤，生成不同数据集
+- 每个数据集做 Node2Vec 训练、聚类 k 搜参
 - 结束时输出 min_friend_cnt vs 最优轮廓系数 对比表，便于分析趋势
 """
 import argparse
@@ -29,8 +29,17 @@ from recall.potential_friend_hp_search import (
 )
 
 
-def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data_cfg, min_friend_cnt=None):
-    """加载数据，min_friend_cnt 用于替换 SQL 中的 {{N}}"""
+def filter_by_min_friend_cnt(df, min_friend_cnt):
+    """按 min_friend_cnt 过滤：只保留好友数 >= N 的用户及其边（依赖 SQL 已输出的 friend_cnt 列）"""
+    if 'friend_cnt' not in df.columns:
+        # 兼容本地数据无 friend_cnt：在 Spark 中计算
+        user_friend_cnt = df.groupBy('user_id').agg(F.countDistinct('friend_id').alias('friend_cnt'))
+        df = df.join(user_friend_cnt, 'user_id')
+    return df.filter(F.col('friend_cnt') >= min_friend_cnt).drop('friend_cnt')
+
+
+def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data_cfg):
+    """加载全量数据（不按 min_friend_cnt 过滤），供后续在内存中按多个 N 过滤"""
     sql_path = osp.join(PathConfig.SQL_DIR, f'{sql_file}.sql')
     with open(sql_path, 'r', encoding='utf-8') as f:
         sql_tpl = f.read()
@@ -38,21 +47,20 @@ def load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data
     db = doris_cfg.get('database')
 
     df_list = []
-    assert sample_days==1, '好友只能用1天的'
+    assert sample_days == 1, '好友只能用1天的'
     for i in range(sample_days):
         d = date_util.date_minus(dt, i, fmt='%Y-%m-%d')
         sql = sql_tpl.replace('{{dt}}', d).replace('{{min_onmic_minute}}', str(data_cfg.get('min_onmic_minute', 2)))
-        if min_friend_cnt is not None:
-            sql = sql.replace('{{N}}', str(int(min_friend_cnt)))
-        log.logger.info(f"load potential friend data: day={d}, min_friend_cnt={min_friend_cnt} ({i+1}/{sample_days})")
+        if '{{N}}' in sql_tpl:
+            sql = sql.replace('{{N}}', '0')  # 加载全量，用 0 表示不过滤
+        log.logger.info(f"load potential friend data: day={d} ({i+1}/{sample_days})")
         df_day = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
         df_list.append(df_day)
 
     df = df_list[0]
     for df_day in df_list[1:]:
         df = df.union(df_day)
-    cnt = df.count()
-    log.logger.info(f"min friend count: {min_friend_cnt}, total rows: {cnt}")
+    log.logger.info(f"union done, total rows: {df.count()}")
     return df
 
 
@@ -83,24 +91,30 @@ def run(iteration, dt, sample_days_override=None, data_path=None, kinds=None):
     spark = _init_spark()
     os.makedirs(osp.join(PathConfig.DATA_DIR, biz_name), exist_ok=True)
 
+    # 1. 只读一遍数据（SQL 或本地）
+    if data_path:
+        df_all = load_from_local(spark, data_path)
+    else:
+        if not dt:
+            raise ValueError("从 Doris 读数据时需指定 --dt")
+        common_cfg = _read_config(None, read_common=True)
+        doris_cfg = common_cfg.get('doris') or common_cfg.get('jdbc', {})
+        if not doris_cfg:
+            raise ValueError("common.yaml 中需配置 doris 或 jdbc")
+        sql_file = data_cfg['sql_file']
+        df_all = load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data_cfg)
+    log.logger.info(f"全量数据加载完成，行数: {df_all.count()}")
+    df_all = df_all.cache()
+
     for n_val in n_values:
         dataset_suffix = f"minfc{n_val}" if n_val is not None else "minfc_all"
         log.logger.info(f"========== 数据集 min_friend_cnt={n_val} ==========")
 
-        # 1. 加载数据
-        if data_path:
-            df = load_from_local(spark, data_path)
-            if n_val is not None:
-                log.logger.warning("data_path 模式下 min_friend_cnt 不生效，需在数据源侧过滤")
+        # 2. 按 min_friend_cnt 在内存中过滤
+        if n_val is not None:
+            df = filter_by_min_friend_cnt(df_all, n_val)
         else:
-            if not dt:
-                raise ValueError("从 Doris 读数据时需指定 --dt")
-            common_cfg = _read_config(None, read_common=True)
-            doris_cfg = common_cfg.get('doris') or common_cfg.get('jdbc', {})
-            if not doris_cfg:
-                raise ValueError("common.yaml 中需配置 doris 或 jdbc")
-            sql_file = data_cfg['sql_file']
-            df = load_potential_friend_data(spark, sql_file, dt, sample_days, doris_cfg, data_cfg, min_friend_cnt=n_val)
+            df = df_all
 
         if df.count() == 0:
             log.logger.warning(f"min_friend_cnt={n_val} 无数据，跳过")

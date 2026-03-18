@@ -27,6 +27,7 @@ user_friend_cnt AS (
 )
 
 select t.user_id, t.friend_id, t.kind, t.score as weight
+     , coalesce(ufc.friend_cnt, 0) as friend_cnt
 from
 (
     select user_id, friend_id, kind, sum(score) as score
@@ -41,5 +42,3 @@ from
     group by user_id, friend_id, kind
 ) t
 left join user_friend_cnt ufc on t.user_id = ufc.user_id
-where coalesce(ufc.friend_cnt, 0) >= {{N}}
-
