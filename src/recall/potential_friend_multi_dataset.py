@@ -147,8 +147,13 @@ def run(iteration, dt, sample_days_override=None, data_path=None, kinds=None):
                 log.logger.info(f"node2vec [{kind_name}] [{dataset_suffix}] [{param_suffix}] 训练完成: {emb_path}")
 
                 n_clusters_list = viz_params.get('n_clusters_list')
+                cluster_method = viz_params.get('cluster_method', 'kmeans')
+                cluster_params = viz_params.get('cluster_params') or {}
                 if n_clusters_list:
-                    scores = evaluate_silhouette_for_k(emb_path, n_clusters_list, feature_col='features', seed=seed)
+                    scores = evaluate_silhouette_for_k(
+                        emb_path, n_clusters_list, feature_col='features', seed=seed,
+                        cluster_method=cluster_method, cluster_params=cluster_params,
+                    )
                     for k, sil in sorted(scores.items()):
                         log.logger.info(f"  k={k} 轮廓系数: {sil:.4f}")
                     if scores:
@@ -175,10 +180,12 @@ def run(iteration, dt, sample_days_override=None, data_path=None, kinds=None):
                         output_name=output_name,
                         n_clusters=n_clusters,
                         seed=seed,
+                        cluster_method=cluster_method,
+                        cluster_params=cluster_params,
                     )
                     if out is not None:
                         out_path, sil_score = out
-                        log.logger.info(f"viz [{kind_name}] [{dataset_suffix}] 已保存: {out_path}, 轮廓系数: {sil_score:.4f}")
+                        log.logger.info(f"viz [{kind_name}] [{dataset_suffix}] 已保存: {out_path}, 轮廓系数: {sil_score:.4f}, 好友关系数: {cnt}")
                 except Exception as e:
                     log.logger.warning(f"viz [{kind_name}] [{dataset_suffix}] 失败: {e}")
 

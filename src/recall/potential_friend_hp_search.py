@@ -80,6 +80,10 @@ def _expand_config(cfg):
             base_viz['n_clusters_list'] = n_clusters_raw
         else:
             base_viz['n_clusters'] = n_clusters_raw
+    if viz_raw.get('cluster_method') is not None:
+        base_viz['cluster_method'] = viz_raw['cluster_method']
+    if viz_raw.get('cluster_params') is not None:
+        base_viz['cluster_params'] = viz_raw['cluster_params']
 
     if not all_keys:
         parts = [_param_to_suffix(k, base_n2v[k]) for k in sorted(base_n2v.keys())]
@@ -202,9 +206,14 @@ def run(iteration, dt, sample_days_override=None, data_path=None, kinds=None):
             log.logger.info(f"node2vec [{kind_name}] [{param_suffix}] 训练完成: {emb_path}")
 
             n_clusters_list = viz_params.get('n_clusters_list')
+            cluster_method = viz_params.get('cluster_method', 'kmeans')
+            cluster_params = viz_params.get('cluster_params') or {}
             if n_clusters_list:
                 # n_clusters 为列表：对向量做多 k 聚类，打印各 k 轮廓系数，选最优 k
-                scores = evaluate_silhouette_for_k(emb_path, n_clusters_list, feature_col='features', seed=seed)
+                scores = evaluate_silhouette_for_k(
+                    emb_path, n_clusters_list, feature_col='features', seed=seed,
+                    cluster_method=cluster_method, cluster_params=cluster_params,
+                )
                 for k, sil in sorted(scores.items()):
                     log.logger.info(f"  k={k} 轮廓系数: {sil:.4f}")
                 if scores:
@@ -229,6 +238,8 @@ def run(iteration, dt, sample_days_override=None, data_path=None, kinds=None):
                     output_name=output_name,
                     n_clusters=n_clusters,
                     seed=seed,
+                    cluster_method=cluster_method,
+                    cluster_params=cluster_params,
                 )
                 if out is not None:
                     out_path, sil_score = out
