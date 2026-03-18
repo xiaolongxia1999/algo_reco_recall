@@ -3,7 +3,7 @@
 data:
   sql_file: sample_1v1_potential_friend_d
   sample_days: 1
-  min_friend_cnt: [0,1,2,3,4,5,10,20]   # 列表：对每个 N 生成数据集，SQL 中 {{N}} 替换为 N
+  min_friend_cnt: [20,10,8,5,4,3,2,1,0]   # 列表：对每个 N 生成数据集，SQL 中 {{N}} 替换为 N
 
 node2vec:
   vector_size: 16
