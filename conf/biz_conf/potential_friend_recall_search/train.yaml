@@ -1,0 +1,38 @@
+# 潜在好友 Node2Vec 搜参（Recall@N 评估）
+# - 只读 SQL 一次，存储到本地
+# - node2vec.default: 默认配置；node2vec.run: 运行配置，列表中仅修改该参数做 sweep
+# - 评估：好友召回率 Recall@N
+data:
+  sql_file: sample_1v1_potential_friend_d
+  sample_days: 1
+
+node2vec:
+  # default:
+  #   vector_size: 16
+  #   window: 10
+  #   min_count: 1
+  #   workers: 4
+  #   epochs: 5
+  #   walk_length: 80
+  #   num_walks: 10
+  #   p: 1.0
+  #   q: 1.0
+  default:
+    vector_size: 2
+    window: 5
+    min_count: 1
+    workers: 4
+    epochs: 1
+    walk_length: 2
+    num_walks: 1
+    p: 1.0
+    q: 1.0
+  run:
+    vector_size: [16, 32]   # 在 default 基础上，只改此项，分别训练
+    epochs: [5, 10]  # 可增加其他 sweep
+    p: [0.5, 1.0, 2.0]
+    q: [0.5, 1.0, 2.0]
+
+recall_n_list: [5, 10, 20, 50, 100]
+
+seed: 1024

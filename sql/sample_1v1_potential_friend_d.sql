@@ -15,7 +15,7 @@ with relation_friend AS (
     select ffirstaccountid as user_id, fsecondaccountid as friend_id
     from ods_okey.ods_yallaokey__t_accountfriend_full
     WHERE dt = '{{dt}}'
-      and fcreatetime >= date_sub('{{dt}}', 30)
+      and fcreatetime >= date_sub('{{dt}}', 1)
       and fisdeleted = 0
       and fgrouptype in (2, 3, 4)
     group by ffirstaccountid, fsecondaccountid
