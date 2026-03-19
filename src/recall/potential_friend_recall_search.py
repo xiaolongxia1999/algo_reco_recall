@@ -174,12 +174,29 @@ def evaluate_recall_at_n(emb_path, edges_pdf, n_list=(5, 10, 20, 50, 100), featu
     if emb_df.empty:
         return {}
 
-    # 构建 user -> set(friend_ids)
-    user_friends = {}
-    for _, row in edges_pdf.iterrows():
-        u, f = str(row['user_id']), str(row['friend_id'])
-        if u != f:
-            user_friends.setdefault(u, set()).add(f)
+    # 构建用户真实标签：
+    # - 有 rank: 按 rank 升序（即加好友时间降序）形成有序标签
+    # - 无 rank: 保持兼容，去重后作为无序标签
+    has_rank = 'rank' in edges_pdf.columns
+    if has_rank:
+        edges_pdf = edges_pdf.sort_values(['user_id', 'rank'], ascending=[True, True])
+        user_labels = {}
+        for _, row in edges_pdf.iterrows():
+            u, f = str(row['user_id']), str(row['friend_id'])
+            if u == f:
+                continue
+            user_labels.setdefault(u, [])
+            # 同一好友只保留第一次出现（更高时效标签）
+            if f not in user_labels[u]:
+                user_labels[u].append(f)
+    else:
+        user_labels = {}
+        for _, row in edges_pdf.iterrows():
+            u, f = str(row['user_id']), str(row['friend_id'])
+            if u != f:
+                user_labels.setdefault(u, [])
+                if f not in user_labels[u]:
+                    user_labels[u].append(f)
 
     # 构建 node_id -> index, index -> node_id
     node_ids = emb_df['node_id'].astype(str).tolist()
@@ -206,14 +223,16 @@ def evaluate_recall_at_n(emb_path, edges_pdf, n_list=(5, 10, 20, 50, 100), featu
             continue
         recalls = []
         for i, u in enumerate(node_ids):
-            if u not in user_friends or not user_friends[u]:
+            if u not in user_labels or not user_labels[u]:
                 continue
-            friends = user_friends[u]
+            labels_n = user_labels[u][:N] if has_rank else user_labels[u]
+            if not labels_n:
+                continue
             # indices[i, 0] 通常是自身（cosine_dist=0），取 1:N+1 排除自身
             top_n_indices = indices[i, 1:N + 1]
             top_n_nodes = {node_ids[j] for j in top_n_indices}
-            hits = len(friends & top_n_nodes)
-            recalls.append(hits / len(friends))
+            hits = len(set(labels_n) & top_n_nodes)
+            recalls.append(hits / len(labels_n))
         results[N] = float(np.mean(recalls)) if recalls else 0.0
     return results
 
@@ -267,7 +286,10 @@ def run(iteration, dt, sample_days_override=None, data_path=None, kinds=None):
             continue
         log.logger.info(f"kind={kind_name} 数据量: {cnt}")
 
-        edges_pdf = df_kind.select('user_id', 'friend_id').toPandas()
+        label_cols = ['user_id', 'friend_id']
+        if 'rank' in df_kind.columns:
+            label_cols.append('rank')
+        edges_pdf = df_kind.select(*label_cols).toPandas()
 
         for n2v_params, param_suffix in param_combos:
             output_name = f'potential_friend_n2v_{kind_name}_{param_suffix}'

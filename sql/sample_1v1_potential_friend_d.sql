@@ -12,13 +12,13 @@
 
 with relation_friend AS (
     --加好友是双边的，每对好友之间有2条记录；取最近1个月，按(user_id,friend_id)去重
-    select ffirstaccountid as user_id, fsecondaccountid as friend_id
+    select ffirstaccountid as user_id, fsecondaccountid as friend_id, fcreatetime
     from ods_okey.ods_yallaokey__t_accountfriend_full
     WHERE dt = '{{dt}}'
       and fcreatetime >= date_sub('{{dt}}', 30)
       and fisdeleted = 0
       and fgrouptype in (2, 3, 4)
-    group by ffirstaccountid, fsecondaccountid
+    group by ffirstaccountid, fsecondaccountid,fcreatetime
 ),
 user_friend_cnt AS (
     select user_id, count(1) as friend_cnt
@@ -26,19 +26,20 @@ user_friend_cnt AS (
     group by user_id
 )
 
-select t.user_id, t.friend_id, t.kind, t.score as weight
+select t.user_id, t.friend_id, t.kind, t.score as weight, rank
      , coalesce(ufc.friend_cnt, 0) as friend_cnt
 from
 (
-    select user_id, friend_id, kind, sum(score) as score
+    select user_id, friend_id, kind, score, rank, fcreatetime
     from
     (
         select user_id
               ,friend_id
               ,1 as score
+              ,row_number() over (partition by user_id order by fcreatetime desc) as rank
+              ,fcreatetime
               ,'friend' as kind
         from relation_friend
     ) t1
-    group by user_id, friend_id, kind
 ) t
 left join user_friend_cnt ufc on t.user_id = ufc.user_id
