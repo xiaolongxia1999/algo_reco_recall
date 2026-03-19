@@ -7,16 +7,27 @@ data:
   sample_days: 1
 
 node2vec:
+  # default:
+  #   vector_size: 16
+  #   window: 10
+  #   min_count: 1
+  #   workers: 4
+  #   epochs: 5
+  #   walk_length: 40
+  #   num_walks: 10
+  #   p: 1.0
+  #   q: 1.0
   default:
-    vector_size: 16
-    window: 10
+    vector_size: 2
+    window: 5
     min_count: 1
     workers: 4
-    epochs: 5
-    walk_length: 40
-    num_walks: 10
+    epochs: 1
+    walk_length: 10
+    num_walks: 1
     p: 1.0
     q: 1.0
+
   run:
     vector_size: [16, 32]   # 在 default 基础上，只改此项，分别训练
     window: [5, 10]
