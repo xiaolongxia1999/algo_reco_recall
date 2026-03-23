@@ -14,7 +14,6 @@ import os.path as osp
 
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
-from pyspark.storagelevel import StorageLevel
 
 from conf.system import PathConfig
 from lib import log
@@ -203,14 +202,39 @@ class DwellRecallWorkflow(object):
         # 训练数据：在 load_data 原始数据上按 data.min_item_dwell_seconds 做采样
         # 评估 label 数据：必须从 load_data 原始数据独立构建，仅按 evaluate.* 的阈值过滤
         # 避免内存 cache 过大：用 DISK_ONLY 落盘复用中间结果
-        df_raw = self.load_data().persist(StorageLevel.DISK_ONLY)
-        df_train = self.sample_data(df_raw).persist(StorageLevel.DISK_ONLY)
+        # 避免内存 cache：中间数据落盘（parquet），需要时重新 load
+        cache_root = osp.join(
+            PathConfig.DATA_DIR,
+            'middle',
+            'dwell_recall_workflow_cache',
+            self.iteration,
+            f'dt={self.dt}',
+        )
+        os.makedirs(cache_root, exist_ok=True)
+
+        df_raw_path = osp.join(cache_root, 'df_raw')
+        df_train_path = osp.join(cache_root, 'df_train')
+        df_ratings_path = osp.join(cache_root, 'df_ratings')
+
+        # raw
+        df_raw_tmp = self.load_data()
+        df_raw_tmp.write.mode('overwrite').parquet(df_raw_path)
+        log.logger.info(f'df_raw saved: {df_raw_path}')
+        df_raw = self.spark.read.parquet(df_raw_path)
         self.df_raw_for_label = df_raw
 
-        df_ratings = self.build_rating_matrix(df_train).persist(StorageLevel.DISK_ONLY)
+        # train sample
+        df_train_tmp = self.sample_data(df_raw)
+        df_train_tmp.write.mode('overwrite').parquet(df_train_path)
+        log.logger.info(f'df_train saved: {df_train_path}')
+        df_train = self.spark.read.parquet(df_train_path)
+
+        # ratings
+        df_ratings_tmp = self.build_rating_matrix(df_train)
+        df_ratings_tmp.write.mode('overwrite').parquet(df_ratings_path)
+        log.logger.info(f'df_ratings saved: {df_ratings_path}')
+        df_ratings = self.spark.read.parquet(df_ratings_path)
         log.logger.info(f'rating matrix rows={df_ratings.count()}')
-        # df_train 已用于生成 df_ratings，释放其持久化结果
-        df_train.unpersist(blocking=False)
 
         df_behavior = self._build_user_history(df_ratings, user_col, item_col, rating_col, time_col)
 
@@ -224,8 +248,7 @@ class DwellRecallWorkflow(object):
 
         # 先构建 label_df，供多 route 复用（避免重复计算）
         label_df = self._build_label_df(self.df_raw_for_label)
-        # label_df 构建完成后释放 df_raw 的落盘缓存
-        df_raw.unpersist(blocking=False)
+        self.df_raw_for_label = None
 
         recall_metrics = {}
 
@@ -248,7 +271,7 @@ class DwellRecallWorkflow(object):
             )
             log.logger.info(f'ucf recall done: {ucf_save_path}')
 
-            metric_path = self.evaluate(df_behavior, ucf_save_path, route_name='ucf', label_df=label_df)
+            metric_path = self.evaluate(ucf_save_path, route_name='ucf', label_df=label_df)
             recall_metrics['ucf'] = metric_path
 
         # icf
