@@ -173,12 +173,122 @@ class DwellRecallWorkflow(object):
             except Exception:
                 return []
 
-        joined = label_df.join(recall_df.withColumn('recall_list', get_array('post_list')).select(user_col, 'recall_list'),
-                               on=user_col, how='left')
+        joined = label_df.join(
+            recall_df.withColumn('recall_list', get_array('post_list')).select(user_col, 'recall_list'),
+            on=user_col,
+            how='left',
+        )
+
+        # 覆盖率（召回物品/所有物品）与香农熵（推荐物品分布是否均匀）
+        # - 所有物品：以 truth(label_list) 的并集作为“全集”
+        # - 覆盖率：predicted_items(召回过的物品去重数) / all_items(全集去重数)
+        all_items_df = joined.select(F.explode_outer(F.col('label_list')).alias('item')) \
+            .where(F.col('item').isNotNull()) \
+            .distinct()
+        pred_items_df = joined.select(F.explode_outer(F.col('recall_list')).alias('item')) \
+            .where(F.col('item').isNotNull()) \
+            .distinct()
+        all_cnt = all_items_df.count()
+        pred_cnt = pred_items_df.count()
+        coverage = float(pred_cnt / all_cnt) if all_cnt > 0 else 0.0
+
+        # 熵：基于每个 item 在推荐列表里出现的次数（考虑重复出现次数）
+        pred_item_counts = joined.select(F.explode_outer(F.col('recall_list')).alias('item')) \
+            .where(F.col('item').isNotNull()) \
+            .groupBy('item').count()
+        total_preds = pred_item_counts.agg(F.sum(F.col('count')).alias('total')).collect()[0]['total']
+        if total_preds is None or total_preds == 0:
+            shannon_entropy = 0.0
+        else:
+            pred_item_counts = pred_item_counts.withColumn(
+                'p', F.col('count') / F.lit(float(total_preds))
+            ).withColumn(
+                'entropy_term', -F.col('p') * F.log(F.col('p'))
+            )
+            shannon_entropy = pred_item_counts.agg(F.sum(F.col('entropy_term')).alias('entropy')).collect()[0]['entropy']
+
+        # 平均播放时长：对每个用户，在召回物品中命中的 label 物品集合上取平均 dwell，
+        # 再对所有用户取平均。
+        # dwell_col 来自 df_raw_for_label（必须在 run() 里保留到 evaluate 结束）。
+        avg_hit_playtime = None
+        try:
+            if getattr(self, 'df_raw_for_label', None) is not None:
+                item_col = self.cfg.data.input_cols.item_col
+                dwell_col = self.cfg.data.input_cols.dwell_col
+
+                # label 物品（命中过的“真实满意”物品集合）
+                label_items = (
+                    joined.select(
+                        F.col(user_col),
+                        F.explode_outer(F.col('label_list')).alias(item_col),
+                    )
+                    .where(F.col(item_col).isNotNull())
+                    .dropDuplicates([user_col, item_col])
+                )
+
+                # label dwell 值（user+item 粒度，来自原始聚合表）
+                label_dwell = (
+                    self.df_raw_for_label.select(
+                        F.col(user_col),
+                        F.col(item_col),
+                        F.col(dwell_col).alias('label_dwell'),
+                    )
+                )
+
+                label_items_dwell = label_items.join(
+                    label_dwell, on=[user_col, item_col], how='inner'
+                )
+
+                # 召回物品（去重到 user+item）
+                pred_items = (
+                    joined.select(
+                        F.col(user_col),
+                        F.explode_outer(F.col('recall_list')).alias(item_col),
+                    )
+                    .where(F.col(item_col).isNotNull())
+                    .dropDuplicates([user_col, item_col])
+                )
+
+                # 命中物品：pred ∩ label，并带上该 item 的 dwell
+                hit_items = pred_items.join(
+                    label_items_dwell,
+                    on=[user_col, item_col],
+                    how='inner',
+                ).select(user_col, 'label_dwell')
+
+                # 对每个用户：命中物品的平均播放时长 A_user
+                hit_user_avg = hit_items.groupBy(user_col).agg(
+                    F.avg(F.col('label_dwell')).alias('A_user')
+                )
+
+                avg_row = hit_user_avg.agg(F.avg(F.col('A_user')).alias('avgA')).collect()[0]
+                avg_hit_playtime = float(avg_row['avgA']) if avg_row and avg_row['avgA'] is not None else 0.0
+        except Exception as e:
+            log.logger.warning(f'avg_hit_playtime compute failed: {e}')
         summary = metric.summary(joined, truth_col='label_list', prediction_col='recall_list', ndcg_k=None, top_ks=top_ks)
         summary['route'] = route_name
         summary['name'] = summary.index
         summary = summary[['route', 'name', 'metric(%)']]
+
+        # 追加两项新指标
+        try:
+            import pandas as pd
+            summary = pd.concat(
+                [
+                    summary,
+                    pd.DataFrame(
+                        [
+                            {'route': route_name, 'name': 'coverage', 'metric(%)': f'{coverage * 100:.2f}'},
+                            {'route': route_name, 'name': 'shannon_entropy', 'metric(%)': f'{float(shannon_entropy):.6f}'},
+                            {'route': route_name, 'name': 'avg_hit_playtime_s', 'metric(%)': f'{float(avg_hit_playtime):.4f}' if avg_hit_playtime is not None else 'NA'},
+                        ]
+                    ),
+                ],
+                axis=0,
+                ignore_index=True,
+            )
+        except Exception as e:
+            log.logger.warning(f'append coverage/shannon_entropy failed: {e}')
         log.logger.info('offline metrics:')
         log.logger.info(summary)
 
@@ -187,7 +297,7 @@ class DwellRecallWorkflow(object):
                      f"{date_util.current_time()}.{self.iteration}.{route_name}.dwell.xlsx")
         summary.to_excel(p, index=False)
         log.logger.info(f'save metrics: {p}')
-        return p
+        return p, summary
 
     @timing
     def run(self):
@@ -203,37 +313,68 @@ class DwellRecallWorkflow(object):
         # 评估 label 数据：必须从 load_data 原始数据独立构建，仅按 evaluate.* 的阈值过滤
         # 避免内存 cache 过大：用 DISK_ONLY 落盘复用中间结果
         # 避免内存 cache：中间数据落盘（parquet），需要时重新 load
-        cache_root = osp.join(
-            PathConfig.DATA_DIR,
-            'middle',
-            'dwell_recall_workflow_cache',
-            self.iteration,
-            f'dt={self.dt}',
-        )
-        os.makedirs(cache_root, exist_ok=True)
+        # 缓存目录要求：
+        # - 样本集（按 dt）与 iteration/dt 无关：cache_root/sample/dt={day}
+        # - 训练集/评分矩阵与 iteration/dt 相关：cache_root/df_train|df_ratings/iteration=.../dt=...
+        cache_root = osp.join(PathConfig.DATA_DIR, 'muslim', 'middle', 'dwell_recall_workflow_cache')
+        sample_root = osp.join(cache_root, 'sample')
+        df_train_root = osp.join(cache_root, 'df_train')
+        df_ratings_root = osp.join(cache_root, 'df_ratings')
+        os.makedirs(sample_root, exist_ok=True)
+        os.makedirs(df_train_root, exist_ok=True)
+        os.makedirs(df_ratings_root, exist_ok=True)
 
-        df_raw_path = osp.join(cache_root, 'df_raw')
-        df_train_path = osp.join(cache_root, 'df_train')
-        df_ratings_path = osp.join(cache_root, 'df_ratings')
+        def _parquet_ready(p):
+            if not osp.exists(p):
+                return False
+            if osp.isdir(p):
+                success = osp.join(p, '_SUCCESS')
+                if osp.exists(success):
+                    return True
+                # 兜底：目录非空也认为可读
+                try:
+                    return len(os.listdir(p)) > 0
+                except Exception:
+                    return False
+            return False
 
-        # raw
-        df_raw_tmp = self.load_data()
-        df_raw_tmp.write.mode('overwrite').parquet(df_raw_path)
-        log.logger.info(f'df_raw saved: {df_raw_path}')
-        df_raw = self.spark.read.parquet(df_raw_path)
+        # 1) 构建 df_raw_for_label：从 sample_days 覆盖的每个 dt 加载样本集（按 dt 缓存）
+        days = int(self.cfg.data.sample_days)
+        sample_day_list = [date_util.date_minus(self.dt, i + 1, fmt='%Y-%m-%d') for i in range(days)]
+
+        df_raw = None
+        for day in sample_day_list:
+            sample_day_path = osp.join(sample_root, f'dt={day}')
+            if _parquet_ready(sample_day_path):
+                df_day = self.spark.read.parquet(sample_day_path)
+                log.logger.info(f'load sample from cache: {sample_day_path}')
+            else:
+                df_day_tmp = self._load_one_day(day)
+                df_day_tmp.write.mode('overwrite').parquet(sample_day_path)
+                log.logger.info(f'build sample by sql: {sample_day_path}')
+                df_day = self.spark.read.parquet(sample_day_path)
+
+            df_raw = df_day if df_raw is None else df_raw.union(df_day)
+
         self.df_raw_for_label = df_raw
 
-        # train sample
+        # 2) df_train：按 iteration/dt 缓存
+        # 训练集/评分集：每次执行只需要一份，用落盘做“中间态缓存”，不做按天复用
+        iter_train_root = osp.join(df_train_root, f'iteration={self.iteration}')
+        iter_ratings_root = osp.join(df_ratings_root, f'iteration={self.iteration}')
+        df_train_path = osp.join(iter_train_root, 'data')
+        df_ratings_path = osp.join(iter_ratings_root, 'data')
+
         df_train_tmp = self.sample_data(df_raw)
         df_train_tmp.write.mode('overwrite').parquet(df_train_path)
-        log.logger.info(f'df_train saved: {df_train_path}')
+        log.logger.info(f'df_train built and saved: {df_train_path}')
         df_train = self.spark.read.parquet(df_train_path)
 
-        # ratings
         df_ratings_tmp = self.build_rating_matrix(df_train)
         df_ratings_tmp.write.mode('overwrite').parquet(df_ratings_path)
-        log.logger.info(f'df_ratings saved: {df_ratings_path}')
+        log.logger.info(f'df_ratings built and saved: {df_ratings_path}')
         df_ratings = self.spark.read.parquet(df_ratings_path)
+
         log.logger.info(f'rating matrix rows={df_ratings.count()}')
 
         df_behavior = self._build_user_history(df_ratings, user_col, item_col, rating_col, time_col)
@@ -248,9 +389,72 @@ class DwellRecallWorkflow(object):
 
         # 先构建 label_df，供多 route 复用（避免重复计算）
         label_df = self._build_label_df(self.df_raw_for_label)
-        self.df_raw_for_label = None
+        # 评估集统计：每个用户 label 中的“播放 item 数”分桶（用于观察评估集覆盖和热门程度）
+        # 分桶区间： [0,1,2,3,4,5,6,10,20,50,100)（按 item_cnt 的整数值映射为如下 buckets）
+        # [0,1)  -> 0
+        # [1,2)  -> 1
+        # [2,3)  -> 2
+        # [3,4)  -> 3
+        # [4,5)  -> 4
+        # [5,6)  -> 5
+        # [6,10) -> 6~9
+        # [10,20)-> 10~19
+        # [20,50)-> 20~49
+        # [50,100)-> 50~99
+        # >=100  -> >=100
+        try:
+            dist_df = (
+                label_df
+                .select(user_col, F.size(F.col('label_list')).alias('item_cnt'))
+                .withColumn(
+                    'item_cnt_bucket',
+                    F.when(F.col('item_cnt') < 1, '[0,1)')
+                    .when(F.col('item_cnt') < 2, '[1,2)')
+                    .when(F.col('item_cnt') < 3, '[2,3)')
+                    .when(F.col('item_cnt') < 4, '[3,4)')
+                    .when(F.col('item_cnt') < 5, '[4,5)')
+                    .when(F.col('item_cnt') < 6, '[5,6)')
+                    .when(F.col('item_cnt') < 10, '[6,10)')
+                    .when(F.col('item_cnt') < 20, '[10,20)')
+                    .when(F.col('item_cnt') < 50, '[20,50)')
+                    .when(F.col('item_cnt') < 100, '[50,100)')
+                    .otherwise('>=100')
+                )
+                .withColumn(
+                    'bucket_order',
+                    F.when(F.col('item_cnt_bucket') == '[0,1)', 1)
+                    .when(F.col('item_cnt_bucket') == '[1,2)', 2)
+                    .when(F.col('item_cnt_bucket') == '[2,3)', 3)
+                    .when(F.col('item_cnt_bucket') == '[3,4)', 4)
+                    .when(F.col('item_cnt_bucket') == '[4,5)', 5)
+                    .when(F.col('item_cnt_bucket') == '[5,6)', 6)
+                    .when(F.col('item_cnt_bucket') == '[6,10)', 7)
+                    .when(F.col('item_cnt_bucket') == '[10,20)', 8)
+                    .when(F.col('item_cnt_bucket') == '[20,50)', 9)
+                    .when(F.col('item_cnt_bucket') == '[50,100)', 10)
+                    .otherwise(11)
+                )
+            )
+
+            dist_agg = (
+                dist_df
+                .groupBy('item_cnt_bucket', 'bucket_order')
+                .agg(F.count(1).alias('user_cnt'))
+            )
+
+            total_users = dist_agg.agg(F.sum(F.col('user_cnt')).alias('total')).collect()[0]['total']
+            dist_agg = dist_agg.withColumn('user_ratio', F.col('user_cnt') / F.lit(float(total_users)))
+            dist_pdf = dist_agg.orderBy('bucket_order').toPandas()
+
+            log.logger.info('========== Label User ItemCnt Bucket ==========')
+            log.logger.info(dist_pdf)
+        except Exception as e:
+            log.logger.warning(f'label user item_cnt bucket compute failed: {e}')
+        # 不在此处释放 df_raw_for_label：
+        # evaluate() 里还需要用到 dwell_col 来计算“命中物品的平均播放时长”指标
 
         recall_metrics = {}
+        recall_summaries = {}
 
         # ucf
         route_ucf = route_cfg_root.get('ucf') if hasattr(route_cfg_root, 'get') else None
@@ -271,8 +475,9 @@ class DwellRecallWorkflow(object):
             )
             log.logger.info(f'ucf recall done: {ucf_save_path}')
 
-            metric_path = self.evaluate(ucf_save_path, route_name='ucf', label_df=label_df)
+            metric_path, summary_df = self.evaluate(ucf_save_path, route_name='ucf', label_df=label_df)
             recall_metrics['ucf'] = metric_path
+            recall_summaries['ucf'] = summary_df
 
         # icf
         route_icf = route_cfg_root.get('icf') if hasattr(route_cfg_root, 'get') else None
@@ -294,14 +499,24 @@ class DwellRecallWorkflow(object):
             )
             log.logger.info(f'icf recall done: {icf_save_path}')
 
-            metric_path = self.evaluate(icf_save_path, route_name='icf', label_df=label_df)
+            metric_path, summary_df = self.evaluate(icf_save_path, route_name='icf', label_df=label_df)
             recall_metrics['icf'] = metric_path
+            recall_summaries['icf'] = summary_df
 
         if not recall_metrics:
             log.logger.warning('route 未配置任何可用 key（ucf/icf），跳过召回与评估')
             return
 
+        # 最终总结：对每个启用的 route 打印一份评估结果
+        log.logger.info('========== Final Evaluate Summary ==========')
+        for route_name in recall_summaries:
+            log.logger.info(f'---- route: {route_name} ----')
+            log.logger.info(f'metric file: {recall_metrics.get(route_name)}')
+            log.logger.info(recall_summaries[route_name])
+
         log.logger.info(f'workflow done, metrics={recall_metrics}')
+        # route 评估完成后再释放，降低峰值内存占用
+        self.df_raw_for_label = None
 
 
 if __name__ == '__main__':
