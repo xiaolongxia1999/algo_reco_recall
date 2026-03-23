@@ -314,8 +314,8 @@ class DwellRecallWorkflow(object):
         # 避免内存 cache 过大：用 DISK_ONLY 落盘复用中间结果
         # 避免内存 cache：中间数据落盘（parquet），需要时重新 load
         # 缓存目录要求：
-        # - 样本集（按 dt）与 iteration/dt 无关：cache_root/sample/dt={day}
-        # - 训练集/评分矩阵与 iteration/dt 相关：cache_root/df_train|df_ratings/iteration=.../dt=...
+        # - 样本集（按 dt）与 iteration/dt 无关：cache_root/sample/{day}
+        # - 训练集/评分矩阵与 iteration/dt 相关：cache_root/df_train|df_ratings/{iteration}/{dt}
         cache_root = osp.join(PathConfig.DATA_DIR, 'muslim', 'middle', 'dwell_recall_workflow_cache')
         sample_root = osp.join(cache_root, 'sample')
         df_train_root = osp.join(cache_root, 'df_train')
@@ -344,7 +344,7 @@ class DwellRecallWorkflow(object):
 
         df_raw = None
         for day in sample_day_list:
-            sample_day_path = osp.join(sample_root, f'dt={day}')
+            sample_day_path = osp.join(sample_root, f'{day}')
             if _parquet_ready(sample_day_path):
                 df_day = self.spark.read.parquet(sample_day_path)
                 log.logger.info(f'load sample from cache: {sample_day_path}')
@@ -360,8 +360,8 @@ class DwellRecallWorkflow(object):
 
         # 2) df_train：按 iteration/dt 缓存
         # 训练集/评分集：每次执行只需要一份，用落盘做“中间态缓存”，不做按天复用
-        iter_train_root = osp.join(df_train_root, f'iteration={self.iteration}')
-        iter_ratings_root = osp.join(df_ratings_root, f'iteration={self.iteration}')
+        iter_train_root = osp.join(df_train_root, f'{self.iteration}')
+        iter_ratings_root = osp.join(df_ratings_root, f'{self.iteration}')
         df_train_path = osp.join(iter_train_root, 'data')
         df_ratings_path = osp.join(iter_ratings_root, 'data')
 
