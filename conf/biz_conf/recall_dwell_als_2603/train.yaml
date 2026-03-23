@@ -30,4 +30,4 @@ route:
 evaluate:
   label_days: 3
   label_min_dwell_seconds: 5  # 最小播放时长
-  top_ks: [10, 50, 100]
+  top_ks: [5, 10, 20, 50, 100]
