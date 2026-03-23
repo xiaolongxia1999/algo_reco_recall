@@ -20,12 +20,16 @@ echo """
     dt is [${dt}]
 """
 
+LOG_FILE=$ROOT_DIR/log/daily/dwell_train_${dt}.log
+echo "run start! logfile: $LOG_FILE"
+
+
 # 跑召回模型
 export PYSPARK_PYTHON=/data/anaconda3/envs/muslim_recall/bin/python3
-PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src nohup $PYSPARK_PYTHON \
+PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src $PYSPARK_PYTHON \
 src/recall/day_recall_dwell_workflow.py \
 --iteration ${iteration} \
 --dt ${dt} \
->> $ROOT_DIR/log/daily/dwell_train_${dt}.log
+>> $LOG_FILE 
 
-echo "run done! logfile: $ROOT_DIR/log/daily/dwell_train_${dt}.log"
+echo "run done!"
