@@ -155,7 +155,7 @@ class DwellRecallWorkflow(object):
         return label_df
 
     @timing
-    def evaluate(self, recall_path, route_name, label_df=None):
+    def evaluate(self, recall_path, route_name, label_df=None, sample_items_df=None, sample_item_cnt=None):
         user_col = self.cfg.data.input_cols.user_col
         top_ks = list(self.cfg.evaluate.top_ks)
 
@@ -179,18 +179,23 @@ class DwellRecallWorkflow(object):
             how='left',
         )
 
-        # 覆盖率（召回物品/所有物品）与香农熵（推荐物品分布是否均匀）
-        # - 所有物品：以 truth(label_list) 的并集作为“全集”
-        # - 覆盖率：predicted_items(召回过的物品去重数) / all_items(全集去重数)
-        all_items_df = joined.select(F.explode_outer(F.col('label_list')).alias('item')) \
-            .where(F.col('item').isNotNull()) \
+        # 覆盖率（召回物品/样本集物品）
+        # 分母要求：评估样本集中的所有 post_id 去重（不是 label 的并集）
+        # 分子：推荐去重物品与样本集的交集
+        item_col = self.cfg.data.input_cols.item_col
+        if sample_items_df is None:
+            # 兜底：退化为 label 并集
+            sample_items_df = joined.select(F.explode_outer(F.col('label_list')).alias(item_col)) \
+                .where(F.col(item_col).isNotNull()) \
+                .distinct()
+        if sample_item_cnt is None:
+            sample_item_cnt = sample_items_df.count()
+
+        pred_items_df = joined.select(F.explode_outer(F.col('recall_list')).alias(item_col)) \
+            .where(F.col(item_col).isNotNull()) \
             .distinct()
-        pred_items_df = joined.select(F.explode_outer(F.col('recall_list')).alias('item')) \
-            .where(F.col('item').isNotNull()) \
-            .distinct()
-        all_cnt = all_items_df.count()
-        pred_cnt = pred_items_df.count()
-        coverage = float(pred_cnt / all_cnt) if all_cnt > 0 else 0.0
+        pred_in_sample_cnt = pred_items_df.join(sample_items_df, on=item_col, how='inner').count()
+        coverage = float(pred_in_sample_cnt / sample_item_cnt) if sample_item_cnt > 0 else 0.0
 
         # 熵：基于每个 item 在推荐列表里出现的次数（考虑重复出现次数）
         pred_item_counts = joined.select(F.explode_outer(F.col('recall_list')).alias('item')) \
@@ -450,6 +455,25 @@ class DwellRecallWorkflow(object):
             log.logger.info(dist_pdf)
         except Exception as e:
             log.logger.warning(f'label user item_cnt bucket compute failed: {e}')
+
+        # 覆盖率分母要求为：评估样本集中的所有 post_id 去重
+        eval_cfg = self.cfg.evaluate
+        label_days = int(eval_cfg.label_days)
+        start = date_util.date_minus(self.dt, label_days, fmt='%Y-%m-%d')
+        end = date_util.date_minus(self.dt, 1, fmt='%Y-%m-%d')
+        item_col = self.cfg.data.input_cols.item_col
+        sample_items_df = (
+            self.df_raw_for_label
+            .where(
+                (F.col('sample_dt') >= F.lit(start)) &
+                (F.col('sample_dt') <= F.lit(end))
+            )
+            .select(item_col)
+            .where(F.col(item_col).isNotNull())
+            .distinct()
+        )
+        sample_item_cnt = sample_items_df.count()
+
         # 不在此处释放 df_raw_for_label：
         # evaluate() 里还需要用到 dwell_col 来计算“命中物品的平均播放时长”指标
 
@@ -475,7 +499,13 @@ class DwellRecallWorkflow(object):
             )
             log.logger.info(f'ucf recall done: {ucf_save_path}')
 
-            metric_path, summary_df = self.evaluate(ucf_save_path, route_name='ucf', label_df=label_df)
+            metric_path, summary_df = self.evaluate(
+                ucf_save_path,
+                route_name='ucf',
+                label_df=label_df,
+                sample_items_df=sample_items_df,
+                sample_item_cnt=sample_item_cnt,
+            )
             recall_metrics['ucf'] = metric_path
             recall_summaries['ucf'] = summary_df
 
@@ -499,7 +529,13 @@ class DwellRecallWorkflow(object):
             )
             log.logger.info(f'icf recall done: {icf_save_path}')
 
-            metric_path, summary_df = self.evaluate(icf_save_path, route_name='icf', label_df=label_df)
+            metric_path, summary_df = self.evaluate(
+                icf_save_path,
+                route_name='icf',
+                label_df=label_df,
+                sample_items_df=sample_items_df,
+                sample_item_cnt=sample_item_cnt,
+            )
             recall_metrics['icf'] = metric_path
             recall_summaries['icf'] = summary_df
 
@@ -514,8 +550,8 @@ class DwellRecallWorkflow(object):
             log.logger.info(f'metric file: {recall_metrics.get(route_name)}')
             log.logger.info(recall_summaries[route_name])
 
-        log.logger.info(f'workflow done, metrics={recall_metrics}')
-        # route 评估完成后再释放，降低峰值内存占用
+            log.logger.info(f'workflow done, metrics={recall_metrics}')
+        # 所有 route 评估结束，释放
         self.df_raw_for_label = None
 
 
