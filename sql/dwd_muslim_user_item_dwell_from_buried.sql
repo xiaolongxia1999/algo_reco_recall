@@ -23,7 +23,6 @@ with buried_page_visit as (
       and coalesce(json_extract_string(ext_info, '$.durations'), '') != ''
       and user_id <> '-1'
       and user_id is not null
-    limit 5000
 )
 
 select user_id

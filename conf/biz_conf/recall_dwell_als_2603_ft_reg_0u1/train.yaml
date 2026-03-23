@@ -1,0 +1,33 @@
+data:
+  sql_file: dwd_muslim_user_item_dwell_from_buried
+  sample_days: 7
+  min_item_dwell_seconds: 5  # 训练集最小播放时长
+  input_cols:
+    user_col: "user_id"
+    item_col: "item_id"
+    dwell_col: "total_dwell_s"
+
+als:
+  rank: 16
+  max_iter: 10
+  reg_param: 0.1
+  test_ratio: 0.0
+  cold_start_strategy: "drop"
+
+route:
+  ucf:
+    name: "dwell_ucf"
+    ann_search:
+      top_n: 10
+    limit: 100  # 最近n条点击过的item
+  icf:
+    name: "dwell_icf"
+    ann_search:
+      top_n: 50
+    limit: 100
+    recent_n: 50
+
+evaluate:
+  label_days: 3
+  label_min_dwell_seconds: 5  # 最小播放时长
+  top_ks: [5, 10, 20, 50, 100]

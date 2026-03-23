@@ -1,6 +1,6 @@
 data:
   sql_file: dwd_muslim_user_item_dwell_from_buried
-  sample_days: 5
+  sample_days: 7
   min_item_dwell_seconds: 5  # 训练集最小播放时长
   input_cols:
     user_col: "user_id"
@@ -9,7 +9,7 @@ data:
 
 als:
   rank: 16
-  max_iter: 50
+  max_iter: 10
   reg_param: 0.01
   test_ratio: 0.0
   cold_start_strategy: "drop"
