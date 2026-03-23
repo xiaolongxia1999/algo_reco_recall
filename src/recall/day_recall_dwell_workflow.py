@@ -156,7 +156,7 @@ class DwellRecallWorkflow(object):
         return label_df
 
     @timing
-    def evaluate(self, df_behavior, recall_path, route_name, label_df=None):
+    def evaluate(self, recall_path, route_name, label_df=None):
         user_col = self.cfg.data.input_cols.user_col
         top_ks = list(self.cfg.evaluate.top_ks)
 
@@ -271,7 +271,7 @@ class DwellRecallWorkflow(object):
             )
             log.logger.info(f'icf recall done: {icf_save_path}')
 
-            metric_path = self.evaluate(df_behavior, icf_save_path, route_name='icf', label_df=label_df)
+            metric_path = self.evaluate(icf_save_path, route_name='icf', label_df=label_df)
             recall_metrics['icf'] = metric_path
 
         if not recall_metrics:
