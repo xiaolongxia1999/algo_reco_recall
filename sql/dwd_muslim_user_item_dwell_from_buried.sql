@@ -4,13 +4,14 @@
 --   page_visit + event_id=1000003；视频页 postimage / 帖子详情 postinfo；时长字段 durations（在 ext_info JSON 内）
 -- 占位符: {{dt}}
 -- Doris 解析 JSON 使用 json_extract_string(json_str, path)；老版本若无此函数可试 get_json_string(ext_info, '$.post_id')
--- 说明: durations 单位以埋点为准（常见为毫秒）；若 JSON 路径不同请改路径参数
+-- 说明: durations 单位以埋点为准（本次确认为秒）；若 JSON 路径不同请改路径参数
 
 with buried_page_visit as (
     select user_id
          ,json_extract_string(ext_info, '$.post_id')              as post_id
          ,json_extract_string(ext_info, '$.current_page_name')    as current_page_name
-         ,cast(json_extract_string(ext_info, '$.durations') as bigint) as durations_ms
+         -- durations 单位：秒
+         ,cast(json_extract_string(ext_info, '$.durations') as bigint) as durations_s
          ,event_time
          ,uuid
     from ods_muslim.ods_kafka_sailfish_biz_buried_wemuslim_incr
@@ -26,13 +27,13 @@ with buried_page_visit as (
 
 select user_id
      ,post_id                                                           as item_id
-     ,sum(durations_ms)                                                 as total_dwell_ms
-     ,sum(if(current_page_name = 'postinfo', durations_ms, 0))          as dwell_post_detail_ms
-     ,sum(if(current_page_name = 'postimage', durations_ms, 0))         as dwell_video_page_ms
+     ,sum(durations_s)                                                  as total_dwell_s
+     ,sum(if(current_page_name = 'postinfo', durations_s, 0))           as dwell_post_detail_s
+     ,sum(if(current_page_name = 'postimage', durations_s, 0))          as dwell_video_page_s
      ,count(1)                                                          as page_visit_cnt
-     ,max(durations_ms)                                                 as max_single_dwell_ms
+     ,max(durations_s)                                                  as max_single_dwell_s
 from buried_page_visit
-where durations_ms >= 0
+where durations_s >= 0
 group by user_id
        ,post_id
 order by user_id, post_id

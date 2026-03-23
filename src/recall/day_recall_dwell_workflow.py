@@ -86,12 +86,12 @@ class DwellRecallWorkflow(object):
 
     def sample_data(self, df):
         min_item_dwell_seconds = float(self.cfg.data.min_item_dwell_seconds)
-        min_ms = int(min_item_dwell_seconds * 1000)
+        min_s = int(min_item_dwell_seconds)
         item_col = self.cfg.data.input_cols.item_col
         dwell_col = self.cfg.data.input_cols.dwell_col
 
-        item_keep = df.groupBy(item_col).agg(F.sum(F.col(dwell_col)).alias('item_total_dwell_ms')) \
-            .where(F.col('item_total_dwell_ms') >= min_ms) \
+        item_keep = df.groupBy(item_col).agg(F.sum(F.col(dwell_col)).alias('item_total_dwell_s')) \
+            .where(F.col('item_total_dwell_s') >= min_s) \
             .select(item_col)
         out = df.join(item_keep, on=item_col, how='inner')
         log.logger.info(f'sample done(min_item_dwell_seconds={min_item_dwell_seconds}), rows={out.count()}')
@@ -104,10 +104,10 @@ class DwellRecallWorkflow(object):
 
         # 评分 = 用户对 item 的总播放时长(秒)
         df_ratings = df.groupBy(user_col, item_col).agg(
-            F.sum(F.col(dwell_col)).alias('total_dwell_ms'),
+            F.sum(F.col(dwell_col)).alias('total_dwell_s'),
             F.max(F.col('sample_dt')).alias('last_dt')
         ).withColumn(
-            'rating', F.col('total_dwell_ms') / F.lit(1000.0)
+            'rating', F.col('total_dwell_s')
         )
         return df_ratings
 
@@ -126,7 +126,7 @@ class DwellRecallWorkflow(object):
         dwell_col = self.cfg.data.input_cols.dwell_col
         label_days = int(eval_cfg.label_days)
         label_min_sec = float(eval_cfg.label_min_dwell_seconds)
-        min_ms = int(label_min_sec * 1000)
+        min_s = int(label_min_sec)
 
         start = date_util.date_minus(self.dt, label_days, fmt='%Y-%m-%d')
         end = date_util.date_minus(self.dt, 1, fmt='%Y-%m-%d')
@@ -136,7 +136,7 @@ class DwellRecallWorkflow(object):
         cond = (
             (F.col('sample_dt') >= F.lit(start)) &
             (F.col('sample_dt') <= F.lit(end)) &
-            (F.col(dwell_col) >= F.lit(min_ms))
+            (F.col(dwell_col) >= F.lit(min_s))
         )
         if 'page_visit_cnt' in df_sampled.columns:
             cond = cond & (F.col('page_visit_cnt') > 0)

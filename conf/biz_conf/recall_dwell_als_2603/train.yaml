@@ -5,7 +5,7 @@ data:
   input_cols:
     user_col: "user_id"
     item_col: "item_id"
-    dwell_col: "total_dwell_ms"
+    dwell_col: "total_dwell_s"
 
 als:
   rank: 16
@@ -15,6 +15,11 @@ als:
   cold_start_strategy: "drop"
 
 route:
+  ucf:
+    name: "dwell_ucf"
+    ann_search:
+      top_n: 10
+    limit: 100  # 最近n条点击过的item
   icf:
     name: "dwell_icf"
     ann_search:
