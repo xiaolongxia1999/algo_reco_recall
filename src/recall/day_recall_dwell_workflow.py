@@ -201,16 +201,25 @@ class DwellRecallWorkflow(object):
         pred_item_counts = joined.select(F.explode_outer(F.col('recall_list')).alias('item')) \
             .where(F.col('item').isNotNull()) \
             .groupBy('item').count()
+        pred_unique_cnt = pred_item_counts.count()
         total_preds = pred_item_counts.agg(F.sum(F.col('count')).alias('total')).collect()[0]['total']
         if total_preds is None or total_preds == 0:
-            shannon_entropy = 0.0
+            shannon_entropy_raw = 0.0
+            shannon_entropy_norm_pct = 0.0
         else:
             pred_item_counts = pred_item_counts.withColumn(
                 'p', F.col('count') / F.lit(float(total_preds))
             ).withColumn(
                 'entropy_term', -F.col('p') * F.log(F.col('p'))
             )
-            shannon_entropy = pred_item_counts.agg(F.sum(F.col('entropy_term')).alias('entropy')).collect()[0]['entropy']
+            shannon_entropy_raw = pred_item_counts.agg(F.sum(F.col('entropy_term')).alias('entropy')).collect()[0]['entropy']
+            # 归一化香农熵：H_norm = H / ln(K)，K 为推荐物品的去重个数
+            import math
+            if pred_unique_cnt is None or pred_unique_cnt <= 1 or shannon_entropy_raw is None:
+                shannon_entropy_norm_pct = 0.0
+            else:
+                shannon_entropy_norm = float(shannon_entropy_raw) / math.log(float(pred_unique_cnt))
+                shannon_entropy_norm_pct = shannon_entropy_norm * 100.0
 
         # 平均播放时长：对每个用户，在召回物品中命中的 label 物品集合上取平均 dwell，
         # 再对所有用户取平均。
@@ -284,7 +293,7 @@ class DwellRecallWorkflow(object):
                     pd.DataFrame(
                         [
                             {'route': route_name, 'name': 'coverage', 'metric(%)': f'{coverage * 100:.2f}'},
-                            {'route': route_name, 'name': 'shannon_entropy', 'metric(%)': f'{float(shannon_entropy):.6f}'},
+                            {'route': route_name, 'name': 'shannon_entropy', 'metric(%)': f'{float(shannon_entropy_norm_pct):.2f}'},
                             {'route': route_name, 'name': 'avg_hit_playtime_s', 'metric(%)': f'{float(avg_hit_playtime):.4f}' if avg_hit_playtime is not None else 'NA'},
                         ]
                     ),
