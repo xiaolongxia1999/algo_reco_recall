@@ -35,9 +35,11 @@ if [ "$#" -ge 1 ]; then
 else
   # 默认 iterations（可在此处按需修改）
   iterations=(
-    "recall_dwell_als_2603_ft_bigp2"
-    "recall_dwell_als_2603_ft_bigp3"
-    "recall_dwell_als_2603_ft_bigp4"
+  "recall_dwell_als_2603_ft_bigp2"
+  "recall_dwell_als_2603_ft_bigp2_icf_50x2"
+  "recall_dwell_als_2603_ft_bigp2_icf_50x2_reg50"
+  "recall_dwell_als_2603_ft_bigp2_rank3"
+  "recall_dwell_als_2603_ft_bigp2_rank4"
 #    "recall_dwell_als_2603_ft_implict_true" # 隐式反馈
     # "recall_dwell_als_2603_label_days7"
 #    "recall_dwell_als_2603_ft_bigp"
