@@ -229,7 +229,7 @@ class DwellRecallWorkflow(object):
 
         # 命中相关 dwell / 个数：
         # - avg_hit_playtime_s：有命中用户上，「用户内命中物品平均 dwell」再对用户取平均（与命中条数无关）。
-        # - total_hit_playtime_s：所有 (user, 命中 item) 的 label_dwell 之和（命中多则总量大，便于对比 icf）。
+        # - total_hit_playtime_s：先求每个用户命中 item 的总 dwell，再在评估用户上取平均（无命中=0）。
         # - avg_hit_count_per_user：评估集中每位用户的平均命中个数，无命中记 0（全用户公平）。
         # dwell_col 来自 df_raw_for_label（必须在 run() 里保留到 evaluate 结束）。
         avg_hit_playtime = None
@@ -280,14 +280,19 @@ class DwellRecallWorkflow(object):
                     how='inner',
                 ).select(user_col, 'label_dwell')
 
-                tot_row = hit_items.agg(F.sum(F.col('label_dwell')).alias('total_dwell')).collect()[0]
+                eval_users = joined.select(user_col).distinct()
+                # 每用户命中 item 的总播放时长，再对评估用户取平均（无命中用户按 0）
+                user_hit_dwell = hit_items.groupBy(user_col).agg(F.sum(F.col('label_dwell')).alias('hit_total_dwell'))
+                user_hit_dwell = eval_users.join(user_hit_dwell, on=user_col, how='left').withColumn(
+                    'hit_total_dwell', F.coalesce(F.col('hit_total_dwell'), F.lit(0.0))
+                )
+                tot_row = user_hit_dwell.agg(F.avg(F.col('hit_total_dwell')).alias('avg_hit_total_dwell')).collect()[0]
                 total_hit_playtime = (
-                    float(tot_row['total_dwell'])
-                    if tot_row and tot_row['total_dwell'] is not None
+                    float(tot_row['avg_hit_total_dwell'])
+                    if tot_row and tot_row['avg_hit_total_dwell'] is not None
                     else 0.0
                 )
 
-                eval_users = joined.select(user_col).distinct()
                 hit_cnt_by_user = hit_items.groupBy(user_col).agg(F.count(F.lit(1)).alias('n_hit'))
                 user_hit_cnt = eval_users.join(hit_cnt_by_user, on=user_col, how='left').withColumn(
                     'n_hit', F.coalesce(F.col('n_hit'), F.lit(0))
