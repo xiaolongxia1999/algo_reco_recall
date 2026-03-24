@@ -1,0 +1,39 @@
+data:
+  sql_file: dwd_muslim_user_item_dwell_from_buried
+  sample_days: 7
+  min_item_dwell_seconds: 5  # 训练集最小播放时长
+  input_cols:
+    user_col: "user_id"
+    item_col: "item_id"
+    dwell_col: "total_dwell_s"
+
+als:
+  rank: 16
+  max_iter: 10
+  reg_param: 0.01
+  test_ratio: 0.0
+  cold_start_strategy: "drop"
+  # 以下两项仅当需要时配置；不写或 null 则不传给 ALS，使用 Spark 默认
+  implicit_prefs: true
+  # alpha: 40.0
+  # 评分矩阵：user-item 聚合得到 total_dwell_s 后写入 rating；不写 matrix 或 rating_preprocess 为空则 rating = total_dwell_s
+  matrix:
+    rating_preprocess: log_cap_180   # 1 + ln(1 + max(total_dwell_s, 180))
+
+route:
+  ucf:
+    name: "dwell_ucf"
+    ann_search:
+      top_n: 10
+    limit: 100  # 最近n条点击过的item
+  icf:
+    name: "dwell_icf"
+    ann_search:
+      top_n: 50
+    limit: 100
+    recent_n: 50
+
+evaluate:
+  label_days: 3
+  label_min_dwell_seconds: 5  # 最小播放时长
+  top_ks: [5, 10, 20, 50, 100]

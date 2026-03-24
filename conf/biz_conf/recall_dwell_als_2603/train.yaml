@@ -13,6 +13,12 @@ als:
   reg_param: 0.01
   test_ratio: 0.0
   cold_start_strategy: "drop"
+  # 以下两项仅当需要时配置；不写或 null 则不传给 ALS，使用 Spark 默认
+  # implicit_prefs: true
+  # alpha: 40.0
+  # 评分矩阵：user-item 聚合得到 total_dwell_s 后写入 rating；不写 matrix 或 rating_preprocess 为空则 rating = total_dwell_s
+  # matrix:
+  #   rating_preprocess: log_cap_180   # 1 + ln(1 + max(total_dwell_s, 180))
 
 route:
   ucf:

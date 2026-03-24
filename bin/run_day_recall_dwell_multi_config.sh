@@ -35,7 +35,8 @@ if [ "$#" -ge 1 ]; then
 else
   # 默认 iterations（可在此处按需修改）
   iterations=(
-    "recall_dwell_als_2603_label_days7"
+    "recall_dwell_als_2603_ft_implict_true" # 隐式反馈
+    # "recall_dwell_als_2603_label_days7"
     "recall_dwell_als_2603_ft_bigp"
     "recall_dwell_als_2603_ft_bigp1"
 #    "recall_dwell_als_2603"

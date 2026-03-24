@@ -15,7 +15,7 @@ import pandas as pd
 from pyspark.sql import functions as F
 
 from spark_util import _init_spark
-from recall.core.als import get_user_item_embedding, build_rating
+from recall.core.als import als_implicit_params_from_cfg, build_rating, get_user_item_embedding
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
@@ -172,8 +172,12 @@ def run(iteration, dt):
     df_behavior = get_user_history(df_ratings, user_col, item_col, rating_col, time_col=ts_col)
     log.logger.info("get user behavior history done!")
 
-    u_emb_path, i_emb_path = get_user_item_embedding(df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
-                            test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy)
+    implicit_prefs, alpha = als_implicit_params_from_cfg(als_cfg)
+    u_emb_path, i_emb_path = get_user_item_embedding(
+        df_ratings, user_col, item_col, rank=rank, max_iter=max_iter, reg_param=reg_param,
+        test_ratio=test_ratio, rating_col=rating_col, cold_start_strategy=cold_start_strategy,
+        implicit_prefs=implicit_prefs, alpha=alpha,
+    )
     log.logger.info(f"train als done!")
 
     i_emb_n2v_path = n2v(df_behavior, col='item_list', n2v_params=n2v_params, output_cols=[item_col, 'features'])

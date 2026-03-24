@@ -18,7 +18,8 @@ from pyspark.sql.window import Window
 from conf.system import PathConfig
 from lib import log
 from recall.core import metric
-from recall.core.als import get_user_item_embedding
+from recall.core.als import als_implicit_params_from_cfg, get_user_item_embedding
+from recall.core.matrix_rating_preprocess import MatrixRatingPreprocessor
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
@@ -101,13 +102,18 @@ class DwellRecallWorkflow(object):
         item_col = self.cfg.data.input_cols.item_col
         dwell_col = self.cfg.data.input_cols.dwell_col
 
-        # 评分 = 用户对 item 的总播放时长(秒)
+        # 聚合：total_dwell_s；rating 默认= total_dwell_s，可通过 als.matrix.rating_preprocess 指定预处理函数名
+        matrix_cfg = self.cfg.als.get('matrix') or {}
+        rating_preprocess = matrix_cfg.get('rating_preprocess')
+        if isinstance(rating_preprocess, str) and not rating_preprocess.strip():
+            rating_preprocess = None
+        rating_expr = MatrixRatingPreprocessor.apply(rating_preprocess, 'total_dwell_s')
+        log.logger.info(f'build_rating_matrix: rating_preprocess={rating_preprocess!r}')
+
         df_ratings = df.groupBy(user_col, item_col).agg(
             F.sum(F.col(dwell_col)).alias('total_dwell_s'),
             F.max(F.col('sample_dt')).alias('last_dt')
-        ).withColumn(
-            'rating', F.col('total_dwell_s')
-        )
+        ).withColumn('rating', rating_expr)
         return df_ratings
 
     @staticmethod
@@ -221,10 +227,14 @@ class DwellRecallWorkflow(object):
                 shannon_entropy_norm = float(shannon_entropy_raw) / math.log(float(pred_unique_cnt))
                 shannon_entropy_norm_pct = shannon_entropy_norm * 100.0
 
-        # 平均播放时长：对每个用户，在召回物品中命中的 label 物品集合上取平均 dwell，
-        # 再对所有用户取平均。
+        # 命中相关 dwell / 个数：
+        # - avg_hit_playtime_s：有命中用户上，「用户内命中物品平均 dwell」再对用户取平均（与命中条数无关）。
+        # - total_hit_playtime_s：所有 (user, 命中 item) 的 label_dwell 之和（命中多则总量大，便于对比 icf）。
+        # - avg_hit_count_per_user：评估集中每位用户的平均命中个数，无命中记 0（全用户公平）。
         # dwell_col 来自 df_raw_for_label（必须在 run() 里保留到 evaluate 结束）。
         avg_hit_playtime = None
+        total_hit_playtime = None
+        avg_hit_count_per_user = None
         try:
             if getattr(self, 'df_raw_for_label', None) is not None:
                 item_col = self.cfg.data.input_cols.item_col
@@ -270,7 +280,26 @@ class DwellRecallWorkflow(object):
                     how='inner',
                 ).select(user_col, 'label_dwell')
 
-                # 对每个用户：命中物品的平均播放时长 A_user
+                tot_row = hit_items.agg(F.sum(F.col('label_dwell')).alias('total_dwell')).collect()[0]
+                total_hit_playtime = (
+                    float(tot_row['total_dwell'])
+                    if tot_row and tot_row['total_dwell'] is not None
+                    else 0.0
+                )
+
+                eval_users = joined.select(user_col).distinct()
+                hit_cnt_by_user = hit_items.groupBy(user_col).agg(F.count(F.lit(1)).alias('n_hit'))
+                user_hit_cnt = eval_users.join(hit_cnt_by_user, on=user_col, how='left').withColumn(
+                    'n_hit', F.coalesce(F.col('n_hit'), F.lit(0))
+                )
+                avg_cnt_row = user_hit_cnt.agg(F.avg(F.col('n_hit')).alias('avg_n')).collect()[0]
+                avg_hit_count_per_user = (
+                    float(avg_cnt_row['avg_n'])
+                    if avg_cnt_row and avg_cnt_row['avg_n'] is not None
+                    else 0.0
+                )
+
+                # 对每个用户：命中物品的平均播放时长 A_user；再仅对「有命中」用户取平均（原语义）
                 hit_user_avg = hit_items.groupBy(user_col).agg(
                     F.avg(F.col('label_dwell')).alias('A_user')
                 )
@@ -278,7 +307,7 @@ class DwellRecallWorkflow(object):
                 avg_row = hit_user_avg.agg(F.avg(F.col('A_user')).alias('avgA')).collect()[0]
                 avg_hit_playtime = float(avg_row['avgA']) if avg_row and avg_row['avgA'] is not None else 0.0
         except Exception as e:
-            log.logger.warning(f'avg_hit_playtime compute failed: {e}')
+            log.logger.warning(f'hit dwell/count metrics compute failed: {e}')
         summary = metric.summary(joined, truth_col='label_list', prediction_col='recall_list', ndcg_k=None, top_ks=top_ks)
         summary['route'] = route_name
         summary['name'] = summary.index
@@ -295,6 +324,16 @@ class DwellRecallWorkflow(object):
                             {'route': route_name, 'name': 'coverage', 'metric(%)': f'{coverage * 100:.2f}'},
                             {'route': route_name, 'name': 'shannon_entropy', 'metric(%)': f'{float(shannon_entropy_norm_pct):.2f}'},
                             {'route': route_name, 'name': 'avg_hit_playtime_s', 'metric(%)': f'{float(avg_hit_playtime):.4f}' if avg_hit_playtime is not None else 'NA'},
+                            {
+                                'route': route_name,
+                                'name': 'total_hit_playtime_s',
+                                'metric(%)': f'{float(total_hit_playtime):.4f}' if total_hit_playtime is not None else 'NA',
+                            },
+                            {
+                                'route': route_name,
+                                'name': 'avg_hit_count_per_user',
+                                'metric(%)': f'{float(avg_hit_count_per_user):.4f}' if avg_hit_count_per_user is not None else 'NA',
+                            },
                         ]
                     ),
                 ],
@@ -393,11 +432,13 @@ class DwellRecallWorkflow(object):
 
         df_behavior = self._build_user_history(df_ratings, user_col, item_col, rating_col, time_col)
 
+        implicit_prefs, alpha = als_implicit_params_from_cfg(als_cfg)
         u_path, i_path = get_user_item_embedding(
             df_ratings, user_col=user_col, item_col=item_col,
             rank=int(als_cfg.rank), max_iter=int(als_cfg.max_iter),
             reg_param=float(als_cfg.reg_param), test_ratio=float(als_cfg.test_ratio),
-            rating_col=rating_col, cold_start_strategy=als_cfg.cold_start_strategy
+            rating_col=rating_col, cold_start_strategy=als_cfg.cold_start_strategy,
+            implicit_prefs=implicit_prefs, alpha=alpha,
         )
         log.logger.info(f'als vectors ready: u={u_path}, i={i_path}')
 

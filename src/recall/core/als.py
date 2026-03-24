@@ -21,6 +21,25 @@ from pyspark.ml.feature import IndexToString
 from conf.system import PathConfig
 
 
+def als_implicit_params_from_cfg(als_cfg):
+    """
+    从 train.yaml 的 als 段读取 implicitPrefs / alpha。
+    键不存在或值为 null 时返回 None，调用 get_user_item_embedding 时不传入 ALS（沿用 Spark 默认）。
+    支持配置键 implicit_prefs（推荐）或 implicitPrefs。
+    """
+    implicit_prefs = None
+    alpha = None
+    if als_cfg is None:
+        return implicit_prefs, alpha
+    if 'implicit_prefs' in als_cfg and als_cfg.get('implicit_prefs') is not None:
+        implicit_prefs = bool(als_cfg['implicit_prefs'])
+    elif 'implicitPrefs' in als_cfg and als_cfg.get('implicitPrefs') is not None:
+        implicit_prefs = bool(als_cfg['implicitPrefs'])
+    if 'alpha' in als_cfg and als_cfg.get('alpha') is not None:
+        alpha = float(als_cfg['alpha'])
+    return implicit_prefs, alpha
+
+
 def build_rating(df, weights={}, output_col='rating', groupby=[]):
     if not weights:
         raise Exception("has no weights specified")
@@ -77,9 +96,19 @@ def recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col,
     return u2i
 
 
-def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1, reg_param=0.01,
-                         test_ratio=0.05, rating_col="rating", cold_start_strategy="drop"):
-
+def get_user_item_embedding(
+    df_ratings,
+    user_col,
+    item_col,
+    rank=10,
+    max_iter=1,
+    reg_param=0.01,
+    test_ratio=0.05,
+    rating_col="rating",
+    cold_start_strategy="drop",
+    implicit_prefs=None,
+    alpha=None,
+):
     # rank = 10   # 隐向量维度
     # max_iter = 1
     # reg_param = 0.01
@@ -97,8 +126,21 @@ def get_user_item_embedding(df_ratings, user_col, item_col, rank=10, max_iter=1,
     dtrain, dtest = index_df.randomSplit([1 - test_ratio, test_ratio])
 
     user_col_cvt, item_col_cvt = output_cols[0], output_cols[1]
-    als = ALS(rank=rank, maxIter=max_iter, regParam=reg_param, userCol=user_col_cvt, itemCol=item_col_cvt,
-              ratingCol=rating_col, coldStartStrategy=cold_start_strategy)
+    als_kwargs = dict(
+        rank=rank,
+        maxIter=max_iter,
+        regParam=reg_param,
+        userCol=user_col_cvt,
+        itemCol=item_col_cvt,
+        ratingCol=rating_col,
+        coldStartStrategy=cold_start_strategy,
+    )
+    # 仅当调用方显式传入时交给 ALS，否则使用 Spark ALS 构造器默认值（不传参）
+    if implicit_prefs is not None:
+        als_kwargs["implicitPrefs"] = bool(implicit_prefs)
+    if alpha is not None:
+        als_kwargs["alpha"] = float(alpha)
+    als = ALS(**als_kwargs)
     model = als.fit(dtrain)
 
     def evaluate(model, trainset, testset):
