@@ -1,0 +1,256 @@
+# -*- coding: utf-8 -*-
+"""
+基于「用户-帖子行为明细」做标签召回打分（用户-标签画像）。
+
+score = tfidf(tag) * time_decay(dt_event) * behavior_weight * behavior_value
+
+- tfidf(tag)：来自 src/recall/core/tag_tfidf_stat.py 产出的 json 字典
+- time_decay：半衰期 15 天（可配），decay = 0.5 ** (days_ago / half_life_days)
+- behavior_weight：从配置读取（默认都为 1）
+- behavior_value：
+    - 对 is_* 行为：0/1
+    - 对 total_dwell_s：使用 log1p(total_dwell_s) 作为强度（可按需调整）
+
+输出：parquet，包含 user_id, tag, score, dt（任务日期）
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import os.path as osp
+from typing import Dict
+
+from pyspark.sql import functions as F
+from pyspark.sql import types as T
+
+from conf.system import PathConfig
+from lib import log
+from utils.common_util import compress_to_gzip_base64
+from spark_util import _init_spark
+from utils import common_util, date_util
+from utils.spark_util import DorisHelper
+from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
+
+
+def _parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--iteration", type=str, required=True, help="配置目录名，如 recall_tag_behavior_tfidf")
+    p.add_argument("--dt", type=str, required=True, help="任务日期 yyyy-MM-dd")
+    return p.parse_args()
+
+
+class TagBehaviorRecallWorkflow:
+    def __init__(self, iteration: str, dt: str):
+        self.iteration = iteration
+        self.dt = dt
+        self.cfg = self._read_config(iteration)
+        self.common_cfg = self._read_config(read_common=True)
+        self.spark = _init_spark()
+        self.doris_cfg = self.common_cfg.doris
+        self.helper = DorisHelper(self.spark, self.doris_cfg)
+
+    @staticmethod
+    def _read_config(iteration=None, read_common=False):
+        if iteration:
+            cf_path = osp.join(PathConfig.CONF_DIR, "biz_conf", iteration, "train.yaml")
+        elif read_common:
+            cf_path = osp.join(PathConfig.CONF_DIR, "common.yaml")
+        else:
+            raise ValueError("empty iteration and read_common")
+        return common_util.read_yml_as_dict(cf_path)
+
+    @staticmethod
+    def _read_sql(sql_file: str) -> str:
+        sql_path = osp.join(PathConfig.SQL_DIR, f"{sql_file}.sql")
+        with open(sql_path, "r", encoding="utf-8") as f:
+            return f.read()
+
+    @staticmethod
+    def _load_tfidf_map(tfidf_json_path: str) -> Dict[str, float]:
+        # 支持相对项目根目录的路径（例如 data/middle/tag_tfidf.json）
+        p = tfidf_json_path
+        if not osp.isabs(p):
+            p = osp.join(PathConfig.ROOT_DIR, p)
+        with open(p, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        m = payload.get("tfidf", payload)
+        return {str(k): float(v) for k, v in m.items()}
+
+    def _load_behavior_detail_last_n_days(self):
+        data_cfg = self.cfg.data
+        days = int(data_cfg.days)
+        behavior_sql_file = str(data_cfg.behavior_sql_file)
+        sql_tpl = self._read_sql(behavior_sql_file)
+
+        dfs = []
+        for i in range(days):
+            day = date_util.date_minus(self.dt, i + 1, fmt="%Y-%m-%d")
+            sql = sql_tpl.replace("{{dt}}", day)
+            df_day = self.helper.doris_jdbc_read(
+                sql, is_table=False, database=self.helper.props["database"], use_port=True
+            ).withColumn("dt", F.lit(day))
+            dfs.append(df_day)
+
+        if not dfs:
+            raise SystemExit("no days loaded")
+
+        df_beh = dfs[0]
+        for d in dfs[1:]:
+            df_beh = df_beh.unionByName(d, allowMissingColumns=True)
+        return df_beh
+
+    def _load_post_tags_mysql(self):
+        data_cfg = self.cfg.data
+        tags_sql_file = str(data_cfg.tags_sql_file)
+        tags_sql = self._read_sql(tags_sql_file)
+
+        mysql_props = self.common_cfg.mysql
+        conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
+        try:
+            pdf_tags = to_pandas_with_chunks(tags_sql, conn=conn, chunk_size=20000)
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+        if pdf_tags is None or pdf_tags.shape[0] == 0:
+            raise SystemExit("empty mysql tags result")
+        if "id" not in pdf_tags.columns or "recommended_tags" not in pdf_tags.columns:
+            raise SystemExit(f"tags sql must output id,recommended_tags; got={list(pdf_tags.columns)}")
+
+        df_tags = self.spark.createDataFrame(pdf_tags[["id", "recommended_tags"]]).withColumnRenamed("id", "post_id")
+        return df_tags
+
+    def _build_tfidf_udf(self):
+        data_cfg = self.cfg.data
+        tfidf_json = str(data_cfg.tfidf_json)
+        tfidf_map = self._load_tfidf_map(tfidf_json)
+        bc_tfidf = self.spark.sparkContext.broadcast(tfidf_map)
+
+        @F.udf(returnType=T.DoubleType())
+        def tfidf_udf(tag: str):
+            if tag is None:
+                return 0.0
+            return float(bc_tfidf.value.get(str(tag), 0.0))
+
+        return tfidf_udf
+
+    def _decay_expr(self, days_ago_col):
+        score_cfg = self.cfg.score
+        half_life_days = float(score_cfg.half_life_days)
+        return F.pow(F.lit(0.5), days_ago_col / F.lit(half_life_days))
+
+    def run(self):
+        score_cfg = self.cfg.score
+        save_cfg = self.cfg.save
+        weights = dict(score_cfg.behavior_weights)
+        tag_post_top_k = int(getattr(score_cfg, "tag_post_top_k", 3) or 3)
+        top_n = int(getattr(save_cfg, "top_n", 200) or 200)
+
+        tfidf_udf = self._build_tfidf_udf()
+        df_beh = self._load_behavior_detail_last_n_days()
+        df_tags = self._load_post_tags_mysql()
+
+        df = df_beh.join(df_tags, on="post_id", how="inner").select(
+            "dt",
+            "user_id",
+            "post_id",
+            "recommended_tags",
+            *[c for c in df_beh.columns if c.startswith("is_")],
+            "total_dwell_s",
+        )
+
+        # 1) 先计算 user-tag 分数（你现在已有的 tag 分布）
+        df_ut = (
+            df.withColumn("tag", F.explode(F.split(F.coalesce(F.col("recommended_tags"), F.lit("")), ",")))
+            .withColumn("tag", F.trim(F.col("tag")))
+            .where(F.col("tag") != "")
+        )
+
+        days_ago = F.datediff(F.lit(self.dt), F.col("dt")).cast("double")
+        df_ut = df_ut.withColumn("time_decay", self._decay_expr(days_ago))
+
+        dwell_value = F.log1p(F.coalesce(F.col("total_dwell_s").cast("double"), F.lit(0.0)))
+        contrib = F.lit(0.0)
+        for k, w in weights.items():
+            w_lit = F.lit(float(w))
+            if k == "total_dwell_s":
+                contrib = contrib + w_lit * dwell_value
+            else:
+                if k in df_ut.columns:
+                    contrib = contrib + w_lit * F.coalesce(F.col(k).cast("double"), F.lit(0.0))
+
+        df_ut = df_ut.withColumn("tfidf", tfidf_udf(F.col("tag"))).withColumn(
+            "score_part", F.col("tfidf") * F.col("time_decay") * contrib
+        )
+
+        user_tag = df_ut.groupBy("user_id", "tag").agg(F.sum(F.col("score_part")).alias("tag_score"))
+
+        # 2) 构建 tag -> topK posts（从 post_feature 里按 post_score、u_time 近似排序）
+        #    注：这里复用 df_tags(来自 mysql sql)，但它目前只包含 post_id/recommended_tags；
+        #        因此直接用 df_tags 做倒排时无法排序。为了不改 SQL 产出，我们按 post_id 做稳定排序兜底。
+        #        建议后续把 ummah_post_feature 的 post_score/u_time 也在 tags_sql_file 里带出来。
+        post_tag = (
+            df_tags.select("post_id", "recommended_tags")
+            .withColumn("tag", F.explode(F.split(F.coalesce(F.col("recommended_tags"), F.lit("")), ",")))
+            .withColumn("tag", F.trim(F.col("tag")))
+            .where(F.col("tag") != "")
+            .select("tag", "post_id")
+            .dropDuplicates(["tag", "post_id"])
+        )
+
+        from pyspark.sql.window import Window
+
+        w = Window.partitionBy("tag").orderBy(F.asc("post_id"))
+        post_topk = post_tag.withColumn("rn", F.row_number().over(w)).where(F.col("rn") <= F.lit(tag_post_top_k)).drop("rn")
+
+        # 3) 按 tag join：user-post 得分 = sum(命中 tag 的 tag_score)
+        user_post = (
+            user_tag.join(post_topk, on="tag", how="inner")
+            .groupBy("user_id", "post_id")
+            .agg(F.sum(F.col("tag_score")).alias("score"))
+        )
+
+        # 4) 每用户取 topN，输出为 post_list（压缩 json map）
+        w2 = Window.partitionBy("user_id").orderBy(F.desc("score"))
+        user_post_ranked = user_post.withColumn("rank", F.row_number().over(w2)).where(F.col("rank") <= F.lit(top_n))
+
+        df_list = user_post_ranked.groupBy("user_id").agg(
+            F.collect_list(F.struct(F.col("post_id"), F.col("score"))).alias("items")
+        )
+
+        @F.udf(returnType=T.StringType())
+        def to_post_list(items):
+            if items is None:
+                return None
+            # items: list of Row(post_id=..., score=...)
+            pairs = [(str(x[0]), float(x[1])) for x in items if x[0] is not None]
+            pairs.sort(key=lambda x: x[1], reverse=True)
+            # 保留两位小数，避免存储过大
+            m = {k: round(v, 2) for k, v in pairs}
+            return compress_to_gzip_base64(json.dumps(m, ensure_ascii=False))
+
+        df_res = df_list.withColumn("post_list", to_post_list(F.col("items"))).drop("items")
+        df_res = df_res.withColumn("recall_partition", F.lit(str(save_cfg.recall_partition)))
+        df_res = df_res.withColumn("dt", F.lit(self.dt))
+        for c in ["create_time", "update_time"]:
+            df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
+
+        out_dir = str(save_cfg.out_dir)
+        if not osp.isabs(out_dir):
+            out_dir = osp.join(PathConfig.ROOT_DIR, out_dir)
+        save_path = osp.join(out_dir, self.iteration, self.dt)
+        os.makedirs(save_path, exist_ok=True)
+        df_res.write.mode("overwrite").parquet(save_path)
+        log.logger.info(f"saved tag->post recall: {save_path}, rows={df_res.count()}")
+
+
+if __name__ == "__main__":
+    log.init_logger("spark")
+    args = _parse_args()
+    wf = TagBehaviorRecallWorkflow(args.iteration, args.dt)
+    wf.run()
+

@@ -1,0 +1,38 @@
+data:
+  # 近 N 天（不含 dt 当天），用于计算用户标签偏好
+  days: 30
+
+  # 行为明细 SQL（Doris/StarRocks 可执行的 SQL 模板），占位符 {{dt}}
+  behavior_sql_file: dwd_muslim_user_post_behavior_detail_daily
+
+  # 帖子标签 SQL（MySQL），用于产出 tfidf；通常单独跑 src/recall/core/tag_tfidf_stat.py 生成 json
+  tags_sql_file: ummah_post_feature_recommended_tags_full
+
+  # tfidf 字典路径（tag -> tfidf）
+  tfidf_json: data/middle/tag_tfidf.json
+
+score:
+  # 时间衰减：牛顿冷却（半衰期 15 天）
+  half_life_days: 15
+
+  # D 方案：每个 tag 只取 topK 帖子作为候选（默认 3）
+  tag_post_top_k: 3
+
+  # 行为权重（先都给 1；可按需调参）
+  behavior_weights:
+    is_view_post_detail: 1.0
+    is_view_pic_detail: 1.0
+    is_praise: 1.0
+    is_comment: 3.0
+    is_share: 5.0
+    is_report: -100.0
+    is_block: -100.0
+    total_dwell_s: 10.0
+
+save:
+  # 输出路径（parquet）
+  out_dir: data/middle/tag_recall
+  recall_partition: tag_tfidf_behavior
+  # 召回结果每用户取 topN（用于帖子召回）
+  top_n: 200
+
