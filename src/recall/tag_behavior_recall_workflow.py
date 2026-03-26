@@ -32,6 +32,7 @@ from spark_util import _init_spark
 from utils import common_util, date_util
 from utils.spark_util import DorisHelper
 from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
+from recall.core.tag_tfidf_stat import TagTfidfStat
 
 
 def _parse_args():
@@ -144,7 +145,24 @@ class TagBehaviorRecallWorkflow:
     def _build_tfidf_udf(self):
         data_cfg = self.cfg.data
         tfidf_json = str(data_cfg.tfidf_json)
-        tfidf_map = self._load_tfidf_map(tfidf_json)
+        # tfidf 按任务 dt 做每日缓存：优先读 dated 文件；不存在才从 MySQL 计算并写入
+        p_base = tfidf_json
+        if not osp.isabs(p_base):
+            p_base = osp.join(PathConfig.ROOT_DIR, p_base)
+
+        if p_base.endswith(".json"):
+            p_dated = p_base[:-5] + f".{self.dt}.json"
+        else:
+            p_dated = p_base + f".{self.dt}.json"
+
+        if not osp.exists(p_dated):
+            sql_file = str(getattr(data_cfg, "tags_sql_file", "ummah_post_feature_recommended_tags_full"))
+            os.makedirs(osp.dirname(p_dated), exist_ok=True)
+            stat = TagTfidfStat(self.spark, sql_file=sql_file, chunk_size=20000)
+            out_path = stat.run(output=p_dated)
+            log.logger.info(f"tfidf json generated: {out_path}")
+
+        tfidf_map = self._load_tfidf_map(p_dated)
         bc_tfidf = self.spark.sparkContext.broadcast(tfidf_map)
 
         @F.udf(returnType=T.DoubleType())
