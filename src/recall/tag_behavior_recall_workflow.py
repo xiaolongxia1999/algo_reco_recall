@@ -127,7 +127,8 @@ class TagBehaviorRecallWorkflow:
                 ).withColumn("dt", F.lit(day))
                 df_day.write.mode("overwrite").parquet(day_cache_path)
                 log.logger.info(f"behavior detail cached: {day_cache_path}")
-
+                
+            log.logger.info(f"behavior detail loaded: {day}")
             dfs.append(df_day)
 
         if not dfs:
