@@ -9,6 +9,5 @@ select
 from muslim_recommend.ummah_post_feature
 where recommended_tags is not null
   and trim(recommended_tags) <> ''
-  limit 1000
 
 

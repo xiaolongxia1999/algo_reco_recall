@@ -97,7 +97,7 @@ class TagBehaviorRecallWorkflow:
                 "behavior_detail",
             )
             os.makedirs(cache_root, exist_ok=True)
-            day_cache_path = osp.join(cache_root, f"dt={day}")
+            day_cache_path = osp.join(cache_root, f"{day}")
 
             if osp.exists(day_cache_path):
                 df_day = self.spark.read.parquet(day_cache_path)
