@@ -124,6 +124,7 @@ class TagBehaviorRecallWorkflow:
         tags_sql_file = str(data_cfg.tags_sql_file)
         tags_sql = self._read_sql(tags_sql_file)
 
+        log.logger.info(f"load post tags from mysql: sql_file={tags_sql_file}")
         mysql_props = self.common_cfg.mysql
         conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
         try:
@@ -139,7 +140,9 @@ class TagBehaviorRecallWorkflow:
         if "id" not in pdf_tags.columns or "recommended_tags" not in pdf_tags.columns:
             raise SystemExit(f"tags sql must output id,recommended_tags; got={list(pdf_tags.columns)}")
 
-        df_tags = self.spark.createDataFrame(pdf_tags[["id", "recommended_tags"]]).withColumnRenamed("id", "post_id")
+        log.logger.info(f"mysql tags loaded: rows={pdf_tags.shape[0]}")
+        tags = pdf_tags[["id", "recommended_tags"]].values.tolist()
+        df_tags = self.spark.sparkContext.parallelize(tags).toDF(["id", "recommended_tags"]).withColumnRenamed("id", "post_id")
         return df_tags
 
     def _build_tfidf_udf(self):
@@ -156,13 +159,17 @@ class TagBehaviorRecallWorkflow:
             p_dated = p_base + f".{self.dt}.json"
 
         if not osp.exists(p_dated):
+            log.logger.info(f"tfidf json not found, will generate: {p_dated}")
             sql_file = str(getattr(data_cfg, "tags_sql_file", "ummah_post_feature_recommended_tags_full"))
             os.makedirs(osp.dirname(p_dated), exist_ok=True)
             stat = TagTfidfStat(self.spark, sql_file=sql_file, chunk_size=20000)
             out_path = stat.run(output=p_dated)
             log.logger.info(f"tfidf json generated: {out_path}")
+        else:
+            log.logger.info(f"tfidf json hit cache: {p_dated}")
 
         tfidf_map = self._load_tfidf_map(p_dated)
+        log.logger.info(f"tfidf map loaded: n_tags={len(tfidf_map)} from {p_dated}")
         bc_tfidf = self.spark.sparkContext.broadcast(tfidf_map)
 
         @F.udf(returnType=T.DoubleType())
@@ -185,9 +192,18 @@ class TagBehaviorRecallWorkflow:
         tag_post_top_k = int(getattr(score_cfg, "tag_post_top_k", 3) or 3)
         top_n = int(getattr(save_cfg, "top_n", 200) or 200)
 
+        log.logger.info(
+            f"tag recall workflow start: iteration={self.iteration}, dt={self.dt}, "
+            f"days={int(self.cfg.data.days)}, tag_post_top_k={tag_post_top_k}, top_n={top_n}"
+        )
+        log.logger.info(f"behavior_weights keys={list(weights.keys())}")
+
         tfidf_udf = self._build_tfidf_udf()
+        log.logger.info("tfidf udf ready")
         df_beh = self._load_behavior_detail_last_n_days()
+        log.logger.info(f"behavior detail loaded: rows={df_beh.count()}, users={df_beh.select('user_id').distinct().count()}")
         df_tags = self._load_post_tags_mysql()
+        log.logger.info(f"post tags df ready: rows={df_tags.count()}, posts={df_tags.select('post_id').distinct().count()}")
 
         df = df_beh.join(df_tags, on="post_id", how="inner").select(
             "dt",
@@ -204,6 +220,7 @@ class TagBehaviorRecallWorkflow:
             .withColumn("tag", F.trim(F.col("tag")))
             .where(F.col("tag") != "")
         )
+        log.logger.info(f"user-post exploded tags ready: rows={df_ut.count()}")
 
         days_ago = F.datediff(F.lit(self.dt), F.col("dt")).cast("double")
         df_ut = df_ut.withColumn("time_decay", self._decay_expr(days_ago))
@@ -221,8 +238,10 @@ class TagBehaviorRecallWorkflow:
         df_ut = df_ut.withColumn("tfidf", tfidf_udf(F.col("tag"))).withColumn(
             "score_part", F.col("tfidf") * F.col("time_decay") * contrib
         )
+        log.logger.info("tfidf + time_decay + contrib computed")
 
         user_tag = df_ut.groupBy("user_id", "tag").agg(F.sum(F.col("score_part")).alias("tag_score"))
+        log.logger.info(f"user-tag profile ready: rows={user_tag.count()}, users={user_tag.select('user_id').distinct().count()}")
 
         # 2) 构建 tag -> topK posts（从 post_feature 里按 post_score、u_time 近似排序）
         #    注：这里复用 df_tags(来自 mysql sql)，但它目前只包含 post_id/recommended_tags；
@@ -236,11 +255,13 @@ class TagBehaviorRecallWorkflow:
             .select("tag", "post_id")
             .dropDuplicates(["tag", "post_id"])
         )
+        log.logger.info(f"post-tag inverted index ready: rows={post_tag.count()}, tags={post_tag.select('tag').distinct().count()}")
 
         from pyspark.sql.window import Window
 
         w = Window.partitionBy("tag").orderBy(F.asc("post_id"))
         post_topk = post_tag.withColumn("rn", F.row_number().over(w)).where(F.col("rn") <= F.lit(tag_post_top_k)).drop("rn")
+        log.logger.info(f"post_topk ready: rows={post_topk.count()}, tag_post_top_k={tag_post_top_k}")
 
         # 3) 按 tag join：user-post 得分 = sum(命中 tag 的 tag_score)
         user_post = (
@@ -248,10 +269,12 @@ class TagBehaviorRecallWorkflow:
             .groupBy("user_id", "post_id")
             .agg(F.sum(F.col("tag_score")).alias("score"))
         )
+        log.logger.info(f"user-post scored ready: rows={user_post.count()}")
 
         # 4) 每用户取 topN，输出为 post_list（压缩 json map）
         w2 = Window.partitionBy("user_id").orderBy(F.desc("score"))
         user_post_ranked = user_post.withColumn("rank", F.row_number().over(w2)).where(F.col("rank") <= F.lit(top_n))
+        log.logger.info(f"user-post ranked(topN) ready: rows={user_post_ranked.count()}, top_n={top_n}")
 
         df_list = user_post_ranked.groupBy("user_id").agg(
             F.collect_list(F.struct(F.col("post_id"), F.col("score"))).alias("items")
