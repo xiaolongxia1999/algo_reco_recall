@@ -84,7 +84,16 @@ class TagTfidfStat:
             pdf2["id"] = [str(i) for i in range(len(pdf2))]
             pdf2 = pdf2[["id", "recommended_tags"]]
 
-        df = self.spark.createDataFrame(pdf2)
+        # 注意：部分 Spark 版本对 pandas>=2 的适配不完整（会调用已移除的 iteritems）。
+        # 这里转成 records 走非 pandas 转换路径，避免兼容性问题。
+        records = pdf2.to_dict("records")
+        schema = T.StructType(
+            [
+                T.StructField("doc_id", T.StringType(), nullable=False),
+                T.StructField("recommended_tags", T.StringType(), nullable=True),
+            ]
+        )
+        df = self.spark.createDataFrame(records, schema=schema)
         df = df.withColumnRenamed("id", "doc_id")
 
         # split + explode + 去重回收为 array
