@@ -3,7 +3,7 @@
 -- 口径：
 -- 1) 社区行为日志（ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode）
 --    post_oper_type in (3,4,5,7,8,9,10) 视为行为发生；按 user_id + post_id 聚合成是否发生（0/1）
---    operating_time 原始为毫秒，这里统一转秒保存（*_ts_s）
+--    operating_time 不再输出（后续时间衰减直接用 dt）
 -- 2) 全埋点（ods_muslim.ods_kafka_sailfish_biz_buried_wemuslim_incr）
 --    page_quit + event_id=1000003 + current_page_name in ('postimage','postinfo')
 --    ext_info.durations 单位：秒；仅统计 durations>0
@@ -22,16 +22,7 @@ with oper as (
         max(if(post_oper_type = 7, 1, 0))  as is_comment,
         max(if(post_oper_type = 8, 1, 0))  as is_share,
         max(if(post_oper_type = 9, 1, 0))  as is_report,
-        max(if(post_oper_type = 10, 1, 0)) as is_block,
-
-        -- 各行为发生时间（取当日最后一次），转成秒
-        cast(max(if(post_oper_type = 3, operating_time, null)) / 1000 as bigint)  as view_post_detail_ts_s,
-        cast(max(if(post_oper_type = 4, operating_time, null)) / 1000 as bigint)  as view_pic_detail_ts_s,
-        cast(max(if(post_oper_type = 5, operating_time, null)) / 1000 as bigint)  as praise_ts_s,
-        cast(max(if(post_oper_type = 7, operating_time, null)) / 1000 as bigint)  as comment_ts_s,
-        cast(max(if(post_oper_type = 8, operating_time, null)) / 1000 as bigint)  as share_ts_s,
-        cast(max(if(post_oper_type = 9, operating_time, null)) / 1000 as bigint)  as report_ts_s,
-        cast(max(if(post_oper_type = 10, operating_time, null)) / 1000 as bigint) as block_ts_s
+        max(if(post_oper_type = 10, 1, 0)) as is_block
     from ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
     where dt = '{{dt}}'
       and post_oper_type in (3,4,5,7,8,9,10)
@@ -86,14 +77,6 @@ select
     coalesce(o.is_share, 0)            as is_share,
     coalesce(o.is_report, 0)           as is_report,
     coalesce(o.is_block, 0)            as is_block,
-
-    o.view_post_detail_ts_s,
-    o.view_pic_detail_ts_s,
-    o.praise_ts_s,
-    o.comment_ts_s,
-    o.share_ts_s,
-    o.report_ts_s,
-    o.block_ts_s,
 
     case
         when coalesce(d.total_dwell_s, 0) >= 5 then coalesce(d.total_dwell_s, 0)

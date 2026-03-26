@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import os.path as osp
 from typing import Dict
@@ -183,7 +184,13 @@ class TagBehaviorRecallWorkflow:
     def _decay_expr(self, days_ago_col):
         score_cfg = self.cfg.score
         half_life_days = float(score_cfg.half_life_days)
-        return F.pow(F.lit(0.5), days_ago_col / F.lit(half_life_days))
+        # 牛顿冷却（单公式）：w(t)=a+(1-a)e^{-kt}
+        # 约束：w(0)=1, w(H)=0.5, w(2H)=0.01 -> 解得 a=-24, e^{-kH}=0.98
+        # 并做下限截断：w_min=0.01
+        a = -24.0
+        k = -math.log(0.98) / half_life_days
+        w = F.lit(a) + (F.lit(1.0) - F.lit(a)) * F.exp(-F.lit(k) * days_ago_col)
+        return F.greatest(F.lit(0.01), w)
 
     def run(self):
         score_cfg = self.cfg.score
