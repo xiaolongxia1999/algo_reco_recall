@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 TF-IDF 统计（多值标签 recommended_tags）
@@ -11,7 +12,9 @@ TF-IDF 统计（多值标签 recommended_tags）
 用 CountVectorizer + IDF 得到每个 doc 的 tfidf 向量，再聚合得到每个 tag 的全局权重：
 global_tfidf(tag) = mean_doc(tfidf(tag, doc))（对出现该 tag 的 doc 求均值）
 
-注意：该模块以“类”的形式提供，构造函数接收 spark 实例，便于复用任务里初始化好的 spark。
+注意：
+- 该模块以“类”的形式提供，构造函数接收 spark 实例，便于复用任务里初始化好的 spark。
+- 不使用 spark.createDataFrame(pandas_df)，避免部分 Spark 版本与 pandas2.x 的兼容问题（iteritems 被移除）。
 """
 
 from __future__ import annotations
@@ -22,17 +25,16 @@ import os
 import os.path as osp
 from typing import Dict, Optional, Tuple
 
+from pyspark.ml.feature import CountVectorizer, IDF
+from pyspark.ml.functions import vector_to_array
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
-from pyspark.sql.window import Window
-from pyspark.ml.feature import CountVectorizer, IDF
-from pyspark.ml.functions import vector_to_array
 
 from conf.system import PathConfig
+from spark_util import _init_spark
 from utils import common_util
 from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
-from spark_util import _init_spark
 
 
 class TagTfidfStat:
@@ -75,7 +77,6 @@ class TagTfidfStat:
         返回 DataFrame: doc_id(string), tags(array<string>)
         - tags：逗号分割、trim、过滤空、每 doc 内去重
         """
-        # 用 pandas->spark，避免 MySQL JDBC 依赖；后续可替换为 spark.read.jdbc
         if "id" in pdf.columns:
             pdf2 = pdf[["id", "recommended_tags"]].copy()
             pdf2["id"] = pdf2["id"].astype(str)
@@ -84,10 +85,16 @@ class TagTfidfStat:
             pdf2["id"] = [str(i) for i in range(len(pdf2))]
             pdf2 = pdf2[["id", "recommended_tags"]]
 
-        records = pdf2.values.tolist()
-        df = self.spark.sparkContext.parallelize(records).toDF(schema=pdf2.columns.tolist())
+        # records -> RDD.toDF(schema)，避免 pandas2.x 兼容问题
+        records = [{"doc_id": r[0], "recommended_tags": r[1]} for r in pdf2.values.tolist()]
+        schema = T.StructType(
+            [
+                T.StructField("doc_id", T.StringType(), nullable=False),
+                T.StructField("recommended_tags", T.StringType(), nullable=True),
+            ]
+        )
+        df = self.spark.sparkContext.parallelize(records).toDF(schema)
 
-        # split + explode + 去重回收为 array
         df_tag = (
             df.select(
                 "doc_id",
@@ -109,7 +116,6 @@ class TagTfidfStat:
         if n_docs == 0:
             return {}, {"n_docs": 0, "n_tags": 0}
 
-        # CountVectorizer (默认 TF 为 count)，再 IDF 得到 tfidf
         cv = CountVectorizer(inputCol="tags", outputCol="tf", minDF=1.0)
         cv_model = cv.fit(docs_df)
         featurized = cv_model.transform(docs_df)
@@ -119,16 +125,13 @@ class TagTfidfStat:
         res = idf_model.transform(featurized).select("tfidf")
 
         vocab = cv_model.vocabulary
-        vocab_size = len(vocab)
-        if vocab_size == 0:
-            return {}, {"n_docs": n_docs, "n_tags": 0}
+        if not vocab:
+            return {}, {"n_docs": int(n_docs), "n_tags": 0}
 
-        # 向量转数组，再 pos-explode 得到 (idx, val)，过滤 val>0，然后按 idx 求平均
         arr = res.select(vector_to_array("tfidf").alias("a"))
         exploded = arr.select(F.posexplode("a").alias("idx", "val")).where(F.col("val") > 0)
         agg = exploded.groupBy("idx").agg(F.avg("val").alias("mean_tfidf"))
 
-        # 收集到 driver（tag 数量通常可控；如非常大可改为写 parquet）
         rows = agg.collect()
         out = {vocab[int(r["idx"])]: float(r["mean_tfidf"]) for r in rows}
         meta = {
@@ -169,4 +172,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
