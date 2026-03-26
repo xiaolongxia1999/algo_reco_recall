@@ -87,10 +87,27 @@ class TagBehaviorRecallWorkflow:
         dfs = []
         for i in range(days):
             day = date_util.date_minus(self.dt, i + 1, fmt="%Y-%m-%d")
-            sql = sql_tpl.replace("{{dt}}", day)
-            df_day = self.helper.doris_jdbc_read(
-                sql, is_table=False, database=self.helper.props["database"], use_port=True
-            ).withColumn("dt", F.lit(day))
+            # 每天缓存到磁盘：若存在则直接读 parquet；否则执行 SQL 并落盘
+            cache_root = osp.join(
+                PathConfig.DATA_DIR,
+                "middle",
+                "tag_behavior_cache",
+                self.iteration,
+                "behavior_detail",
+            )
+            os.makedirs(cache_root, exist_ok=True)
+            day_cache_path = osp.join(cache_root, f"dt={day}")
+
+            if osp.exists(day_cache_path):
+                df_day = self.spark.read.parquet(day_cache_path)
+            else:
+                sql = sql_tpl.replace("{{dt}}", day)
+                df_day = self.helper.doris_jdbc_read(
+                    sql, is_table=False, database=self.helper.props["database"], use_port=True
+                ).withColumn("dt", F.lit(day))
+                df_day.write.mode("overwrite").parquet(day_cache_path)
+                log.logger.info(f"behavior detail cached: {day_cache_path}")
+
             dfs.append(df_day)
 
         if not dfs:
