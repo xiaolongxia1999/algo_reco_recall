@@ -101,7 +101,25 @@ class TagBehaviorRecallWorkflow:
             day_cache_path = osp.join(cache_root, f"{day}")
 
             if osp.exists(day_cache_path):
-                df_day = self.spark.read.parquet(day_cache_path)
+                log.logger.info(f"behavior detail exists: {day}, start loading... path={day_cache_path}")
+                try:
+                    df_day = self.spark.read.parquet(day_cache_path)
+                except Exception as e:
+                    # 缓存目录可能为空/损坏（例如上次写入失败），读取会报 Unable to infer schema
+                    log.logger.warning(f"behavior detail cache invalid, will rebuild. day={day}, err={e}")
+                    try:
+                        import shutil
+
+                        shutil.rmtree(day_cache_path)
+                        log.logger.info(f"behavior detail cache removed: {day_cache_path}")
+                    except Exception as e2:
+                        log.logger.warning(f"remove invalid cache failed: {day_cache_path}, err={e2}")
+                    sql = sql_tpl.replace("{{dt}}", day).strip().rstrip(";")
+                    df_day = self.helper.doris_jdbc_read(
+                        sql, is_table=False, database=self.helper.props["database"], use_port=True
+                    ).withColumn("dt", F.lit(day))
+                    df_day.write.mode("overwrite").parquet(day_cache_path)
+                    log.logger.info(f"behavior detail cached: {day_cache_path}")
             else:
                 sql = sql_tpl.replace("{{dt}}", day).strip().rstrip(";")
                 df_day = self.helper.doris_jdbc_read(
