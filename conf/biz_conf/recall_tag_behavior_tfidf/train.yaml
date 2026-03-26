@@ -1,6 +1,6 @@
 data:
   # 近 N 天（不含 dt 当天），用于计算用户标签偏好
-  days: 30
+  days: 1
 
   # 行为明细 SQL（Doris/StarRocks 可执行的 SQL 模板），占位符 {{dt}}
   behavior_sql_file: dwd_muslim_user_post_behavior_detail_daily
@@ -35,4 +35,3 @@ save:
   recall_partition: tag_tfidf_behavior
   # 召回结果每用户取 topN（用于帖子召回）
   top_n: 200
-
