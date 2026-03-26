@@ -102,7 +102,7 @@ class TagBehaviorRecallWorkflow:
             if osp.exists(day_cache_path):
                 df_day = self.spark.read.parquet(day_cache_path)
             else:
-                sql = sql_tpl.replace("{{dt}}", day)
+                sql = sql_tpl.replace("{{dt}}", day).strip().rstrip(";")
                 df_day = self.helper.doris_jdbc_read(
                     sql, is_table=False, database=self.helper.props["database"], use_port=True
                 ).withColumn("dt", F.lit(day))
