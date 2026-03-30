@@ -108,6 +108,7 @@ def get_user_item_embedding(
     cold_start_strategy="drop",
     implicit_prefs=None,
     alpha=None,
+    vector_namespace=None,
 ):
     # rank = 10   # 隐向量维度
     # max_iter = 1
@@ -162,10 +163,16 @@ def get_user_item_embedding(
     # rec_num = 10  # 推荐数量
     # rec_users = recommend_users(model, rec_num, m_indexer, user_col, user_col_cvt, item_col, item_col_cvt, rating_col)
 
-    # 获取向量
-    u_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'user_vec')
-    i_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'item_vec')
-    model_path = os.path.join(PathConfig.MODEL_DIR, 'als')
+    # 获取向量（vector_namespace 非空时写入独立子目录，避免同进程内多次训练互相覆盖）
+    if vector_namespace:
+        vec_root = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', str(vector_namespace))
+        u_savepath = os.path.join(vec_root, 'user_vec')
+        i_savepath = os.path.join(vec_root, 'item_vec')
+        model_path = os.path.join(PathConfig.MODEL_DIR, 'als', str(vector_namespace))
+    else:
+        u_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'user_vec')
+        i_savepath = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', 'item_vec')
+        model_path = os.path.join(PathConfig.MODEL_DIR, 'als')
 
     def get_vectors(model):
         user_vec = model.userFactors
