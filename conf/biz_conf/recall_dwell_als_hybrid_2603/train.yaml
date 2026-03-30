@@ -11,7 +11,7 @@ data:
 route:
   dwell_ucf:
     type: ucf
-    name: "dwell_ucf_split"
+    name: "dwell_ucf_hybrid"
     ann_search:
       top_n: 10
     limit: 100
@@ -24,7 +24,7 @@ route:
       matrix: {}
   dwell_icf:
     type: icf
-    name: "dwell_icf_split"
+    name: "dwell_icf_hybrid"
     ann_search:
       top_n: 10
     limit: 100
