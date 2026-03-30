@@ -18,6 +18,7 @@ echo "iteration=${iteration} dt=${dt}"
 
 LOG_FILE=$ROOT_DIR/log/daily/dwell_split_train_${dt}.log
 mkdir -p "$(dirname "$LOG_FILE")"
+echo "log_file is: ${LOG_FILE}"
 
 export PYSPARK_PYTHON=/data/anaconda3/envs/muslim_recall/bin/python3
 PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src $PYSPARK_PYTHON \
