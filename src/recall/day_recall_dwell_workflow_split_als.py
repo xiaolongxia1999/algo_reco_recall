@@ -45,6 +45,7 @@ import json
 import os
 import os.path as osp
 
+import pandas as pd
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
@@ -58,6 +59,7 @@ from recall.route.ucf import ucf
 from recall.route.icf import icf
 from spark_util import _init_spark
 from utils import common_util, date_util
+from utils.alarm_util import gen_alarm
 from utils.common_util import decompress_from_gzip_base64
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
@@ -105,6 +107,48 @@ def _route_entries(route_cfg):
             continue
         out.append((route_key, t, route_val))
     return out
+
+
+def merge_recall_routes(result_paths, cols, spark, merged_save_path):
+    """多路召回 parquet union 后写入 merged_save_path（与 day_recall_workflow.merge_recall_routes 一致，可指定输出目录）。"""
+    df_recall_list = []
+    for path in result_paths:
+        df = spark.read.parquet(path).select(cols)
+        df_recall_list.append(df)
+    if len(df_recall_list) == 0:
+        raise ValueError(f'empty result, currently {len(df_recall_list)} recall routes')
+    df_recall = df_recall_list[0]
+    for df in df_recall_list[1:]:
+        df_recall = df_recall.union(df)
+    os.makedirs(osp.dirname(merged_save_path), exist_ok=True)
+    df_recall.write.mode('overwrite').parquet(merged_save_path)
+    return merged_save_path
+
+
+@timing
+def load_and_save(iteration, dt, spark, merged_parquet_path):
+    """合并结果写入 Doris（逻辑对齐 day_recall_workflow.load_and_save）。"""
+    cfg = DwellRecallWorkflowSplitAls._read_config(iteration)
+    save_cfg = cfg.get('save')
+    if not save_cfg or not save_cfg.get('middle_target_table'):
+        log.logger.warning('cfg.save.middle_target_table 未配置，跳过 Doris 写入')
+        return
+    to = save_cfg.middle_target_table
+    output_cols = list(save_cfg.output_cols)
+    partition_col = save_cfg.partition_col
+
+    merged1_path = osp.join(osp.dirname(merged_parquet_path), 'merged1')
+    df = spark.read.parquet(merged_parquet_path)
+    df.write.mode('overwrite').option('compression', 'zstd').parquet(merged1_path)
+    log.logger.info(f'save merge data at: {merged1_path}')
+
+    doris_cfg = DwellRecallWorkflowSplitAls._read_config(read_common=True).doris
+    helper = DorisHelper(spark, doris_cfg)
+    df = spark.read.parquet(merged1_path)
+    df = df.withColumn(partition_col, F.lit(dt))
+    df1 = df.select(output_cols + [partition_col])
+    helper.doris_write_stream_load(df1, dt, to)
+    log.logger.info(f'save table succeed! insert {df1.count()} rows')
 
 
 class DwellRecallWorkflowSplitAls(object):
@@ -584,6 +628,7 @@ class DwellRecallWorkflowSplitAls(object):
 
         recall_metrics = {}
         recall_summaries = {}
+        recall_result_paths = []
 
         for route_key, recall_type, route_val in routes:
             als_t = _cfg_get(route_val, 'als')
@@ -667,6 +712,7 @@ class DwellRecallWorkflowSplitAls(object):
             )
             recall_metrics[route_key] = metric_path
             recall_summaries[route_key] = summary_df
+            recall_result_paths.append(save_path)
 
         if not recall_metrics:
             log.logger.warning('未产生任何召回评估结果（请检查 route 与各字段配置）')
@@ -680,13 +726,45 @@ class DwellRecallWorkflowSplitAls(object):
             log.logger.info(f'metric file: {recall_metrics.get(route_name)}')
             log.logger.info(recall_summaries[route_name])
 
+        save_cfg = self.cfg.get('save')
+        if save_cfg and save_cfg.get('middle_target_table') and recall_result_paths:
+            output_cols = list(save_cfg.output_cols)
+            merged_path = osp.join(
+                PathConfig.DATA_DIR, 'result', 'dwell_split_merged', self.iteration, 'merged'
+            )
+            log.logger.info('start merge recall routes for Doris...')
+            merge_recall_routes(recall_result_paths, output_cols, self.spark, merged_path)
+            log.logger.info('start write Doris (stream load)...')
+            load_and_save(self.iteration, self.dt, self.spark, merged_path)
+            log.logger.info('write Doris done!')
+        elif recall_result_paths and not (save_cfg and save_cfg.get('middle_target_table')):
+            log.logger.warning('已产生召回结果但未配置 cfg.save.middle_target_table，跳过合并与 Doris 写入')
+
+        combined_path = None
+        if recall_summaries:
+            combined = pd.concat(list(recall_summaries.values()), axis=0, ignore_index=True)
+            os.makedirs(osp.join(PathConfig.DATA_DIR, 'middle', 'metric'), exist_ok=True)
+            combined_path = osp.join(
+                PathConfig.DATA_DIR, 'middle', 'metric',
+                f'{date_util.current_time()}.{self.iteration}.dwell_split_all.xlsx',
+            )
+            combined.to_excel(combined_path, index=False)
+            log.logger.info(f'combined metrics for alarm: {combined_path}')
+
         log.logger.info(f'workflow done, metrics={recall_metrics}')
         # 所有 route 评估结束，释放
         self.df_raw_for_label = None
+
+        if combined_path:
+            gen_alarm(combined_path, ['recall'])
 
 
 if __name__ == '__main__':
     log.init_logger('spark')
     args = _parse_args()
-    wf = DwellRecallWorkflowSplitAls(args.iteration, args.dt)
-    wf.run()
+    try:
+        wf = DwellRecallWorkflowSplitAls(args.iteration, args.dt)
+        wf.run()
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'])

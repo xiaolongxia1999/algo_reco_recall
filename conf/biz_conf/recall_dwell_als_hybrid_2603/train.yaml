@@ -41,3 +41,15 @@ evaluate:
   label_days: 7
   label_min_dwell_seconds: 5
   top_ks: [5, 10, 20, 50, 100]
+
+# 多路合并后写入 Doris（与 recall_als_2507 的 save 语义一致；可按环境改表名）
+save:
+  table: ai_muslim.ai_muslim_algo_rec_recall_post_list
+  middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
+  output_cols:
+    - user_id
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+  partition_col: 'dt'
