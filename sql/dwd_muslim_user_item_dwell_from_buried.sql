@@ -37,4 +37,3 @@ where durations_s >= 0
 group by user_id
        ,post_id
 order by user_id, post_id
-limit 1000
