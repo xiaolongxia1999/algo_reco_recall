@@ -531,16 +531,16 @@ class DwellRecallWorkflowSplitAls(object):
 
         # self.df_raw_for_label = df_raw
 
-        def _load_local():
-            sample_day_path = osp.join(sample_root, f'{day}')
+        def _load_local(sample_day_list):
             day = sample_day_list[0]
+            sample_day_path = osp.join(sample_root, f'{day}')
             df_day_tmp = self._load_one_day(day)
             df_day_tmp.write.mode('overwrite').parquet(sample_day_path)
 
             df_day = self.spark.read.parquet(sample_day_path)
             log.logger.info(f'load sample from cache: {sample_day_path}')
             self.df_raw_for_label = df_day.limit(1000)
-        _load_local()
+        _load_local(sample_day_list)
 
 
 
