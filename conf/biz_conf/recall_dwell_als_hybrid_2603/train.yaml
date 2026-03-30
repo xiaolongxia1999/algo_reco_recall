@@ -16,9 +16,9 @@ route:
       top_n: 10
     limit: 100
     als:
-      rank: 16
-      max_iter: 10
-      reg_param: 0.01
+      rank: 32
+      max_iter: 40
+      reg_param: 1.0
       test_ratio: 0.0
       cold_start_strategy: "drop"
       matrix: {}
@@ -26,18 +26,18 @@ route:
     type: icf
     name: "dwell_icf_split"
     ann_search:
-      top_n: 50
+      top_n: 10
     limit: 100
-    recent_n: 50
+    recent_n: 10
     als:
-      rank: 32
+      rank: 2
       max_iter: 10
-      reg_param: 0.01
+      reg_param: 5.0
       test_ratio: 0.0
       cold_start_strategy: "drop"
       matrix: {}
 
 evaluate:
-  label_days: 3
+  label_days: 7
   label_min_dwell_seconds: 5
   top_ks: [5, 10, 20, 50, 100]
