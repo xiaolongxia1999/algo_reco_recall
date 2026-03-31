@@ -162,8 +162,8 @@ class DorisHelper:
             middle_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
         run(dt, middle_tb, save_table, save_path)
 
-        # if os.path.exists(save_path):
-        #     os.remove(save_path)
+        if os.path.exists(save_path):
+            os.remove(save_path)
         if os.path.exists(temp_parquet_dir):
             shutil.rmtree(temp_parquet_dir)
 

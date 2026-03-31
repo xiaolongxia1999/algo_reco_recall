@@ -166,8 +166,10 @@ def log_merged_recall_partition_user_stats(spark, merged_path, user_col):
         )
         .orderBy('recall_partition')
     )
+
+    rs = stats.collect()
     log.logger.info(f'merged recall_partition user stats, path={merged_path}')
-    for row in stats.collect():
+    for row in rs:
         log.logger.info(
             f"recall_partition={row['recall_partition']}, row_cnt={row['row_cnt']}, "
             f"user_id_distinct={row['user_id_distinct']}"
@@ -334,7 +336,7 @@ def run(iteration, dt):
     # save(save_path, table, cfg, dt, spark)
     load_and_save(iteration, dt)
     log.logger.info("write hive done!")
-    # remove_persist()
+    remove_persist()
     log.logger.info("Finished all task!")
 
     user_stats_pdf = doris_recall_post_list_user_stats_pdf(spark, dt, user_col)
