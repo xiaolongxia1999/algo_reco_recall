@@ -619,33 +619,33 @@ class DwellRecallWorkflowSplitAls(object):
         days = int(self.cfg.data.sample_days)
         sample_day_list = [date_util.date_minus(self.dt, i + 1, fmt='%Y-%m-%d') for i in range(days)]
 
-        # df_raw = None
-        # for day in sample_day_list:
-        #     sample_day_path = osp.join(sample_root, f'{day}')
-        #     if _parquet_ready(sample_day_path):
-        #         df_day = self.spark.read.parquet(sample_day_path)
-        #         log.logger.info(f'load sample from cache: {sample_day_path}')
-        #     else:
-        #         df_day_tmp = self._load_one_day(day)
-        #         df_day_tmp.write.mode('overwrite').parquet(sample_day_path)
-        #         log.logger.info(f'build sample by sql: {sample_day_path}')
-        #         df_day = self.spark.read.parquet(sample_day_path)
-
-        #     df_raw = df_day if df_raw is None else df_raw.union(df_day)
-
-        # self.df_raw_for_label = df_raw
-
-        def _load_local(sample_day_list):
-            day = sample_day_list[0]
+        df_raw = None
+        for day in sample_day_list:
             sample_day_path = osp.join(sample_root, f'{day}')
-            df_day_tmp = self._load_one_day(day)
-            df_day_tmp.write.mode('overwrite').parquet(sample_day_path)
+            if _parquet_ready(sample_day_path):
+                df_day = self.spark.read.parquet(sample_day_path)
+                log.logger.info(f'load sample from cache: {sample_day_path}')
+            else:
+                df_day_tmp = self._load_one_day(day)
+                df_day_tmp.write.mode('overwrite').parquet(sample_day_path)
+                log.logger.info(f'build sample by sql: {sample_day_path}')
+                df_day = self.spark.read.parquet(sample_day_path)
 
-            df_day = self.spark.read.parquet(sample_day_path)
-            log.logger.info(f'load sample from cache: {sample_day_path}')
-            return df_day.limit(1000)
-        self.df_raw_for_label = _load_local(sample_day_list)
-        df_raw = self.df_raw_for_label
+            df_raw = df_day if df_raw is None else df_raw.union(df_day)
+
+        self.df_raw_for_label = df_raw
+
+        # def _load_local(sample_day_list):
+        #     day = sample_day_list[0]
+        #     sample_day_path = osp.join(sample_root, f'{day}')
+        #     df_day_tmp = self._load_one_day(day)
+        #     df_day_tmp.write.mode('overwrite').parquet(sample_day_path)
+        #
+        #     df_day = self.spark.read.parquet(sample_day_path)
+        #     log.logger.info(f'load sample from cache: {sample_day_path}')
+        #     return df_day.limit(1000)
+        # self.df_raw_for_label = _load_local(sample_day_list)
+        # df_raw = self.df_raw_for_label
 
 
 
