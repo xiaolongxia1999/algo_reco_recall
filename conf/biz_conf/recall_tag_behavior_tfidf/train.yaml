@@ -16,7 +16,7 @@ score:
   half_life_days: 15
 
   # D 方案：每个 tag 只取 topK 帖子作为候选（默认 3）
-  tag_post_top_k: 5
+  tag_post_top_k: 3
 
   # 行为权重（先都给 1；可按需调参）
   behavior_weights:
