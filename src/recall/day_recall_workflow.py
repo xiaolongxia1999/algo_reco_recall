@@ -87,6 +87,34 @@ def merge_recall_routes(result_paths, cols, spark):
     return save_path
 
 
+def log_merged_recall_partition_user_stats(spark, merged_path, user_col):
+    """
+    对 merge 后的 parquet（save_path）按 recall_partition 分组，统计行数与 user 去重数。
+    """
+    df = spark.read.parquet(merged_path)
+    stats = (
+        df.groupBy('recall_partition')
+        .agg(
+            F.count(F.lit(1)).alias('row_cnt'),
+            F.countDistinct(F.col(user_col)).alias('user_id_distinct'),
+        )
+        .orderBy('recall_partition')
+    )
+    log.logger.info(f'merged recall_partition user stats, path={merged_path}')
+    for row in stats.collect():
+        log.logger.info(
+            f"recall_partition={row['recall_partition']}, row_cnt={row['row_cnt']}, "
+            f"user_id_distinct={row['user_id_distinct']}"
+        )
+    tot = df.agg(
+        F.count(F.lit(1)).alias('row_cnt'),
+        F.countDistinct(F.col(user_col)).alias('user_id_distinct'),
+    ).first()
+    log.logger.info(
+        f'merged total: row_cnt={tot["row_cnt"]}, user_id_distinct={tot["user_id_distinct"]}'
+    )
+
+
 def _read_config(iteration=None, read_common=False):
     if iteration:
         cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
@@ -172,7 +200,9 @@ def run(iteration, dt):
     log.logger.info(f"sample source date range: start {start}, end {end}")
 
     def load_data():
-        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+        # sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 "
+
+        sql = f"select trace_id, user_id, post_id, exposure_timestamp, is_click, click_timestamp, is_praise, is_comment from ai_muslim.ai_muslim_user_post_behavior_for_algo_incr where (dt between '{start}' and '{end}') and is_click=1 limit 1000 "
 
         log.logger.info("start load data...")
 
@@ -229,6 +259,7 @@ def run(iteration, dt):
 
     df_recall_result_paths = [ucf_save_path, icf_save_path, n2v_save_path]
     save_path = merge_recall_routes(df_recall_result_paths, output_cols, spark)
+    log_merged_recall_partition_user_stats(spark, save_path, user_col)
     log.logger.info(f"merge recall routes done!")
 
     log.logger.info('start evaluate...')
@@ -239,7 +270,7 @@ def run(iteration, dt):
     # save(save_path, table, cfg, dt, spark)
     load_and_save(iteration, dt)
     log.logger.info("write hive done!")
-    remove_persist()
+    # remove_persist()
     log.logger.info("Finished all task!")
 
     gen_alarm(metric_path, ['recall'])
