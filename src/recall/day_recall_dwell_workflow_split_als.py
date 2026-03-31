@@ -59,7 +59,7 @@ from recall.route.ucf import ucf
 from recall.route.icf import icf
 from spark_util import _init_spark
 from utils import common_util, date_util
-from utils.alarm_util import gen_alarm
+from utils.alarm_util import gen_alarm, USER_EFFECTIVE_METRIC_NAME
 from utils.common_util import decompress_from_gzip_base64
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
@@ -107,6 +107,110 @@ def _route_entries(route_cfg):
             continue
         out.append((route_key, t, route_val))
     return out
+
+
+# Doris 召回结果表：中间 txt 表与正式表（告警与指标 xlsx 仅使用正式表按 recall_partition 的生效用户数）
+DORIS_RECALL_POST_LIST_TXT = 'muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
+DORIS_RECALL_POST_LIST = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
+
+
+def _read_workflow_config(iteration=None, read_common=False):
+    if iteration:
+        cf_path = osp.join(PathConfig.CONF_DIR, 'biz_conf', iteration, 'train.yaml')
+    elif read_common:
+        cf_path = osp.join(PathConfig.CONF_DIR, 'common.yaml')
+    else:
+        raise ValueError('empty iteration and read_common value')
+    return common_util.read_yml_as_dict(cf_path)
+
+
+def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
+    """
+    按 dt 查询 Doris：两张表均按 recall_partition 统计去重用户数并打日志；
+    仅正式表 ai_muslim.ai_muslim_algo_rec_recall_post_list 的结果写入指标 xlsx（与各路 recall_partition 对齐）。
+    """
+    doris_cfg = _read_workflow_config(read_common=True).doris
+    helper = DorisHelper(spark, doris_cfg)
+    db = doris_cfg.database
+    dt_lit = str(dt).replace("'", "''")
+    uid = str(user_col).replace('`', '')
+    main_rows = []
+
+    for tbl, desc in (
+        (DORIS_RECALL_POST_LIST_TXT, 'Doris 中间表(txt)'),
+        (DORIS_RECALL_POST_LIST, 'Doris 正式表'),
+    ):
+        sql_grp = (
+            f'SELECT recall_partition, COUNT(DISTINCT `{uid}`) AS user_cnt '
+            f'FROM {tbl} WHERE dt = \'{dt_lit}\' '
+            f'GROUP BY recall_partition ORDER BY recall_partition'
+        )
+        df_grp = helper.doris_jdbc_read(sql_grp, is_table=False, database=db, use_port=True)
+        rows = df_grp.collect()
+        log.logger.info(f'{desc} 按 recall_partition 统计去重用户数, dt={dt}, table={tbl}')
+        for r in rows:
+            log.logger.info(
+                f"  recall_partition={r['recall_partition']}, user_cnt={r['user_cnt']}"
+            )
+
+        sql_tot = (
+            f'SELECT COUNT(DISTINCT `{uid}`) AS user_cnt FROM {tbl} WHERE dt = \'{dt_lit}\''
+        )
+        df_tot = helper.doris_jdbc_read(sql_tot, is_table=False, database=db, use_port=True)
+        one = df_tot.first()
+        total_cnt = int(one['user_cnt']) if one is not None and one['user_cnt'] is not None else 0
+        log.logger.info(f'{desc} 当日全表去重用户总数: {total_cnt}')
+
+        if tbl == DORIS_RECALL_POST_LIST:
+            main_rows = rows
+
+    records = [
+        {
+            'route': str(r['recall_partition']),
+            'name': USER_EFFECTIVE_METRIC_NAME,
+            'metric(%)': str(int(r['user_cnt'])),
+        }
+        for r in main_rows
+    ]
+    return pd.DataFrame(records)
+
+
+def append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf):
+    """将生效用户数指标追加到评估 xlsx；若已存在同名指标行则先删除再写入，避免重复跑任务叠行。"""
+    if user_stats_pdf is None or user_stats_pdf.empty:
+        return
+    exist = pd.read_excel(metric_path)
+    exist = exist[exist['name'] != USER_EFFECTIVE_METRIC_NAME]
+    merged = pd.concat([exist, user_stats_pdf], ignore_index=True)
+    merged.to_excel(metric_path, index=False)
+
+
+def log_merged_recall_partition_user_stats(spark, merged_path, user_col):
+    """对 merge 后的 parquet 按 recall_partition 分组，统计行数与 user 去重数。"""
+    df = spark.read.parquet(merged_path)
+    stats = (
+        df.groupBy('recall_partition')
+        .agg(
+            F.count(F.lit(1)).alias('row_cnt'),
+            F.countDistinct(F.col(user_col)).alias('user_id_distinct'),
+        )
+        .orderBy('recall_partition')
+    )
+
+    rs = stats.collect()
+    log.logger.info(f'merged recall_partition user stats, path={merged_path}')
+    for row in rs:
+        log.logger.info(
+            f"recall_partition={row['recall_partition']}, row_cnt={row['row_cnt']}, "
+            f"user_id_distinct={row['user_id_distinct']}"
+        )
+    tot = df.agg(
+        F.count(F.lit(1)).alias('row_cnt'),
+        F.countDistinct(F.col(user_col)).alias('user_id_distinct'),
+    ).first()
+    log.logger.info(
+        f'merged total: row_cnt={tot["row_cnt"]}, user_id_distinct={tot["user_id_distinct"]}'
+    )
 
 
 def merge_recall_routes(result_paths, cols, spark, merged_save_path):
@@ -717,9 +821,10 @@ class DwellRecallWorkflowSplitAls(object):
                 )
                 log.logger.info(f'[{route_key}] icf recall done: {save_path}')
 
+            # route 列与 Doris recall_partition（name）一致，供 gen_alarm 与「生效用户数」按路对齐
             metric_path, summary_df = self.evaluate(
                 save_path,
-                route_name=route_key,
+                route_name=str(part_name),
                 label_df=label_df,
                 sample_items_df=sample_items_df,
                 sample_item_cnt=sample_item_cnt,
@@ -741,6 +846,7 @@ class DwellRecallWorkflowSplitAls(object):
             log.logger.info(recall_summaries[route_name])
 
         save_cfg = self.cfg.get('save')
+        doris_stream_load_done = False
         if save_cfg and save_cfg.get('middle_target_table') and recall_result_paths:
             output_cols = list(save_cfg.output_cols)
             merged_path = osp.join(
@@ -748,8 +854,11 @@ class DwellRecallWorkflowSplitAls(object):
             )
             log.logger.info('start merge recall routes for Doris...')
             merge_recall_routes(recall_result_paths, output_cols, self.spark, merged_path)
+            log_merged_recall_partition_user_stats(self.spark, merged_path, user_col)
+            log.logger.info('merge recall routes done!')
             log.logger.info('start write Doris (stream load)...')
             load_and_save(self.iteration, self.dt, self.spark, merged_path)
+            doris_stream_load_done = True
             log.logger.info('write Doris done!')
         elif recall_result_paths and not (save_cfg and save_cfg.get('middle_target_table')):
             log.logger.warning('已产生召回结果但未配置 cfg.save.middle_target_table，跳过合并与 Doris 写入')
@@ -764,6 +873,10 @@ class DwellRecallWorkflowSplitAls(object):
             )
             combined.to_excel(combined_path, index=False)
             log.logger.info(f'combined metrics for alarm: {combined_path}')
+
+        if combined_path and doris_stream_load_done:
+            user_stats_pdf = doris_recall_post_list_user_stats_pdf(self.spark, self.dt, user_col)
+            append_recall_user_stats_to_metric_excel(combined_path, user_stats_pdf)
 
         log.logger.info(f'workflow done, metrics={recall_metrics}')
         # 所有 route 评估结束，释放
