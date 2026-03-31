@@ -8,7 +8,8 @@ git checkout dev-muslim
 
 
 iteration=$1
-dt=$(date +"%Y-%m-%d")
+# 第二个参数为 dt，可选；未传则使用当天日期（YYYY-MM-DD）
+dt=${2:-$(date +"%Y-%m-%d")}
 
 echo """
   current_time: $(date)
