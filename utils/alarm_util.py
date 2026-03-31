@@ -84,6 +84,32 @@ class DingTalkRobot:
         return response.json()
 
 
+USER_EFFECTIVE_METRIC_NAME = '生效用户数'
+
+
+def _md_escape_cell(val):
+    """Markdown 表格单元格内避免破坏表格的竖线。"""
+    s = str(val).replace('\n', ' ').replace('|', '｜')
+    return s.strip()
+
+
+def markdown_table_left_aligned(headers, rows):
+    """
+    生成 GFM 风格表格；分隔行用 :--- 表示各列左对齐（钉钉 Markdown 可识别）。
+    headers: 列名列表；rows: 与列顺序一致的二维列表。
+    """
+    if not headers:
+        return ''
+    head = '| ' + ' | '.join(_md_escape_cell(h) for h in headers) + ' |'
+    sep = '| ' + ' | '.join([':---'] * len(headers)) + ' |'
+    body_lines = []
+    for row in rows:
+        cells = list(row) + [''] * (len(headers) - len(row))
+        cells = cells[: len(headers)]
+        body_lines.append('| ' + ' | '.join(_md_escape_cell(c) for c in cells) + ' |')
+    return '\n'.join([head, sep] + body_lines)
+
+
 def gen_alarm(metric_path, metrics=[]):
     dt = datetime.datetime.now().strftime('%Y%m%d')
     headers = ('离线召回训练【%s】\n'
@@ -94,16 +120,28 @@ def gen_alarm(metric_path, metrics=[]):
         return robot.send_text(failed_msg)
     try:
         pdf = pd.read_excel(metric_path)
-        pdf1 = pdf[pdf['name'].apply(lambda x: x in metrics)]
-        pdf1.rename(columns={'route': '召回名', 'name':'指标', 'metric(%)':'值(%)'}, inplace=True)
-        pdf1.reset_index(drop=True, inplace=True)
-        metric_msg = pdf1.to_string(header=False, index=False, justify='left', col_space=10)
+        pdf_metric = pdf[pdf['name'].apply(lambda x: x in metrics)].copy()
+        pdf_metric = pdf_metric.sort_values('route', ascending=True)
+        pdf_users = pdf[pdf['name'] == USER_EFFECTIVE_METRIC_NAME]
+        user_by_route = dict(zip(pdf_users['route'].astype(str), pdf_users['metric(%)'].astype(str)))
+
+        md_headers = ['序号', '召回名称', '召回率', '用户数']
+        md_rows = []
+        for i, (_, row) in enumerate(pdf_metric.iterrows(), start=1):
+            r = str(row['route'])
+            md_rows.append(
+                [i, r, str(row['metric(%)']), user_by_route.get(r, '-')]
+            )
+        table_md = markdown_table_left_aligned(md_headers, md_rows)
         succeed_msg = headers % ('成功', dt)
-        msg = f'{succeed_msg}\n{metric_msg}'
-    except:
+        head_line, date_line = succeed_msg.split('\n', 1)
+        msg = f'### {head_line}\n{date_line}\n\n{table_md}'
+        robot.send_markdown(title='离线召回训练', text=msg)
+        return msg
+    except Exception:
         msg = failed_msg
-    robot.send_text(msg)
-    return msg
+        robot.send_text(msg)
+        return msg
 
 
 # 使用示例

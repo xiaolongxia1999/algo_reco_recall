@@ -30,7 +30,7 @@ from utils.spark_util import DorisHelper
 from utils.time_util import timing
 from lib import log
 from utils.common_util import decompress_from_gzip_base64
-from utils.alarm_util import gen_alarm
+from utils.alarm_util import gen_alarm, USER_EFFECTIVE_METRIC_NAME
 from utils import common_util
 
 
@@ -85,6 +85,72 @@ def merge_recall_routes(result_paths, cols, spark):
     save_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
     df_recall.write.mode('overwrite').parquet(save_path)
     return save_path
+
+
+# Doris 召回结果表：中间 txt 表与正式表（告警与指标 xlsx 仅使用正式表）
+DORIS_RECALL_POST_LIST_TXT = 'muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt'
+DORIS_RECALL_POST_LIST = 'ai_muslim.ai_muslim_algo_rec_recall_post_list'
+
+
+def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
+    """
+    按 args 传入的 dt 查询 Doris：两张表均按 recall_partition 统计去重用户数并打日志；
+    仅正式表 ai_muslim.ai_muslim_algo_rec_recall_post_list 的结果写入指标与钉钉告警（与各路 recall_partition 对齐）。
+    """
+    doris_cfg = _read_config(read_common=True).doris
+    helper = DorisHelper(spark, doris_cfg)
+    db = doris_cfg.database
+    dt_lit = str(dt).replace("'", "''")
+    uid = str(user_col).replace('`', '')
+    main_rows = []
+
+    for tbl, desc in (
+        (DORIS_RECALL_POST_LIST_TXT, 'Doris 中间表(txt)'),
+        (DORIS_RECALL_POST_LIST, 'Doris 正式表'),
+    ):
+        sql_grp = (
+            f'SELECT recall_partition, COUNT(DISTINCT `{uid}`) AS user_cnt '
+            f'FROM {tbl} WHERE dt = \'{dt_lit}\' '
+            f'GROUP BY recall_partition ORDER BY recall_partition'
+        )
+        df_grp = helper.doris_jdbc_read(sql_grp, is_table=False, database=db, use_port=True)
+        rows = df_grp.collect()
+        log.logger.info(f'{desc} 按 recall_partition 统计去重用户数, dt={dt}, table={tbl}')
+        for r in rows:
+            log.logger.info(
+                f"  recall_partition={r['recall_partition']}, user_cnt={r['user_cnt']}"
+            )
+
+        sql_tot = (
+            f'SELECT COUNT(DISTINCT `{uid}`) AS user_cnt FROM {tbl} WHERE dt = \'{dt_lit}\''
+        )
+        df_tot = helper.doris_jdbc_read(sql_tot, is_table=False, database=db, use_port=True)
+        one = df_tot.first()
+        total_cnt = int(one['user_cnt']) if one is not None and one['user_cnt'] is not None else 0
+        log.logger.info(f'{desc} 当日全表去重用户总数: {total_cnt}')
+
+        if tbl == DORIS_RECALL_POST_LIST:
+            main_rows = rows
+
+    records = [
+        {
+            'route': str(r['recall_partition']),
+            'name': USER_EFFECTIVE_METRIC_NAME,
+            'metric(%)': str(int(r['user_cnt'])),
+        }
+        for r in main_rows
+    ]
+    return pd.DataFrame(records)
+
+
+def append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf):
+    """将生效用户数指标追加到评估 xlsx；若已存在同名指标行则先删除再写入，避免重复跑任务叠行。"""
+    if user_stats_pdf is None or user_stats_pdf.empty:
+        return
+    exist = pd.read_excel(metric_path)
+    exist = exist[exist['name'] != USER_EFFECTIVE_METRIC_NAME]
+    merged = pd.concat([exist, user_stats_pdf], ignore_index=True)
+    merged.to_excel(metric_path, index=False)
 
 
 def log_merged_recall_partition_user_stats(spark, merged_path, user_col):
@@ -273,6 +339,8 @@ def run(iteration, dt):
     # remove_persist()
     log.logger.info("Finished all task!")
 
+    user_stats_pdf = doris_recall_post_list_user_stats_pdf(spark, dt, user_col)
+    append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf)
     gen_alarm(metric_path, ['recall'])
 
 
@@ -487,9 +555,20 @@ def test_doris():
 def restore_save(iteration, dt, metric_path):
     """最后一步保存至hive，恢复中间缓存数据"""
 
+    cfg = _read_config(iteration)
+    user_col = cfg.data.input_cols.user_col
+    merged_path = osp.join(PathConfig.DATA_DIR, 'result', 'merged')
+
     log.logger.info("start write hive...")
     load_and_save(iteration, dt)
     log.logger.info("write hive done!")
+
+    spark = _init_spark()
+    user_stats_pdf = doris_recall_post_list_user_stats_pdf(spark, dt, user_col)
+    append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf)
+    if not osp.isdir(merged_path):
+        log.logger.warning(f'merged parquet not found at {merged_path}')
+
     remove_persist()
     log.logger.info("Finished all task!")
 
