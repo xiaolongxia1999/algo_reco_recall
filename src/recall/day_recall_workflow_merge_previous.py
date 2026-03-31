@@ -270,7 +270,7 @@ def run(iteration, dt):
     remove_persist()
     log.logger.info("Finished all task!")
 
-    gen_alarm(metric_path, ['recall'])
+    gen_alarm(metric_path, ['recall'], iteration=iteration)
 
 @timing
 def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):

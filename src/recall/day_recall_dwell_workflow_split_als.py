@@ -883,7 +883,7 @@ class DwellRecallWorkflowSplitAls(object):
         self.df_raw_for_label = None
 
         if combined_path:
-            gen_alarm(combined_path, ['recall'])
+            gen_alarm(combined_path, ['recall'], iteration=self.iteration)
 
 
 if __name__ == '__main__':
@@ -894,4 +894,4 @@ if __name__ == '__main__':
         wf.run()
     except Exception as e:
         log.logger.error(e)
-        gen_alarm(None, ['recall'])
+        gen_alarm(None, ['recall'], iteration=args.iteration)

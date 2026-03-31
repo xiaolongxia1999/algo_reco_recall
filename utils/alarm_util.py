@@ -110,12 +110,25 @@ def markdown_table_left_aligned(headers, rows):
     return '\n'.join([head, sep] + body_lines)
 
 
-def gen_alarm(metric_path, metrics=[]):
+def _config_name_line(iteration):
+    """biz_conf 下配置目录名，如 recall_als_2507；为空则返回空串。"""
+    if iteration is None:
+        return ''
+    s = str(iteration).strip()
+    return f'配置名：{s}' if s else ''
+
+
+def gen_alarm(metric_path, metrics=None, iteration=None):
+    if metrics is None:
+        metrics = []
     dt = datetime.datetime.now().strftime('%Y%m%d')
     headers = ('离线召回训练【%s】\n'
                   '日期：%s')
     robot = DingTalkRobot()
+    cfg_line = _config_name_line(iteration)
     failed_msg = headers % ('失败', dt)
+    if cfg_line:
+        failed_msg = failed_msg + '\n' + cfg_line
     if not metric_path or not os.path.exists(metric_path):
         return robot.send_text(failed_msg)
     try:
@@ -135,7 +148,11 @@ def gen_alarm(metric_path, metrics=[]):
         table_md = markdown_table_left_aligned(md_headers, md_rows)
         succeed_msg = headers % ('成功', dt)
         head_line, date_line = succeed_msg.split('\n', 1)
-        msg = f'### {head_line}\n{date_line}\n\n{table_md}'
+        parts = [f'### {head_line}', date_line]
+        if cfg_line:
+            parts.append(cfg_line)
+        parts.extend(['', table_md])
+        msg = '\n'.join(parts)
         robot.send_markdown(title='离线召回训练', text=msg)
         return msg
     except Exception:
@@ -150,4 +167,4 @@ if __name__ == "__main__":
     # path = '/Users/yalla/PycharmProjects/muslim_reco_recall/tmp/contrib/data/recall_als_2507_icf_big_fix_weight_icf_top20_bc.xlsx'
     # gen_alarm(path, metrics=['recall'])
 
-    gen_alarm(None, metrics=['recall'])
+    gen_alarm(None, metrics=['recall'], iteration='recall_als_2507')

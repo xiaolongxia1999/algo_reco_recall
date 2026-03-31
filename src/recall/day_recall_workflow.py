@@ -341,7 +341,7 @@ def run(iteration, dt):
 
     user_stats_pdf = doris_recall_post_list_user_stats_pdf(spark, dt, user_col)
     append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf)
-    gen_alarm(metric_path, ['recall'])
+    gen_alarm(metric_path, ['recall'], iteration=iteration)
 
 
 @timing
@@ -572,7 +572,7 @@ def restore_save(iteration, dt, metric_path):
     remove_persist()
     log.logger.info("Finished all task!")
 
-    gen_alarm(metric_path, ['recall'])
+    gen_alarm(metric_path, ['recall'], iteration=iteration)
 
 
 if __name__ == '__main__':
@@ -589,6 +589,6 @@ if __name__ == '__main__':
             restore_save(args.iteration, args.dt, args.metric_path)
     except Exception as e:
         log.logger.error(e)
-        gen_alarm(None, ['recall'])
+        gen_alarm(None, ['recall'], iteration=args.iteration)
 
     # load_and_save('recall_als_2507', '2026-02-02')
