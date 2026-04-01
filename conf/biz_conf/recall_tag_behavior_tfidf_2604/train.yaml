@@ -1,0 +1,84 @@
+data:
+  # 近 N 天（不含 dt 当天），用于计算用户标签偏好
+  days: 7
+
+  # 行为明细 SQL（Doris/StarRocks 可执行的 SQL 模板），占位符 {{dt}}
+  behavior_sql_file: dwd_muslim_user_post_behavior_detail_daily
+
+  # 帖子标签 SQL（MySQL），用于产出 tfidf；通常单独跑 src/recall/core/tag_tfidf_stat.py 生成 json
+  tags_sql_file: ummah_post_feature_recommended_tags_full
+
+  # tfidf 字典路径（tag -> tfidf）
+  tfidf_json: data/middle/tag_tfidf.json
+
+  # 离线评估 label / 命中 dwell 与 item 列名（与 evaluate 用埋点明细中的 item_id 对齐）
+  input_cols:
+    user_col: "user_id"
+    item_col: "item_id"
+    dwell_col: "total_dwell_s"
+
+score:
+  # 时间衰减：牛顿冷却（半衰期 15 天）
+  half_life_days: 15
+
+  # D 方案：每个 tag 只取 topK 帖子作为候选（默认 3）
+  tag_post_top_k: 3
+
+  # 行为权重（先都给 1；可按需调参）
+  behavior_weights:
+    is_view_post_detail: 1.0
+    is_view_pic_detail: 1.0
+    is_praise: 1.0
+    is_comment: 3.0
+    is_share: 5.0
+    is_report: -100.0
+    is_block: -100.0
+    total_dwell_s: 5.0
+
+save:
+  # 输出路径（parquet）
+  out_dir: data/middle/tag_recall
+  recall_partition: tag
+  # 召回结果每用户取 topN（用于帖子召回）
+  top_n: 200
+  # 评估完成后 stream load 到 Doris 中间表（与 day_recall_dwell_workflow_split_als 一致；不配置则跳过写入）
+  middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
+  output_cols:
+    - user_id
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+  partition_col: 'dt'
+
+# 工作流在 df_res 写入 save_path 后：gen_eval 构建 label（缓存见 tag_behavior_cache/eval），再 run_metrics 与预测表内连接评估
+# 独立跑: python -m recall.core.evaluate --iteration ... --dt ... （需配置 recall_routes）
+evaluate:
+  enabled: true
+  # true 时若 tag_behavior_cache/eval/assembled/<dt>/ 已有 parquet 则跳过明细聚合，直接读 label 与 df_raw_uq
+  skip_labels: false
+  data:
+    sql_file: dwd_muslim_user_item_behavior_events_for_eval
+    history_days: 7
+    input_cols:
+      user_col: "user_id"
+      item_col: "item_id"
+      time_col: "event_time"
+      event_dwell_col: "dwell_seconds"
+  filter:
+    min_dwell_seconds: 5
+    only_postimage: false
+  label:
+    label_days: 7
+    label_min_dwell_seconds: 5
+    require_page_visit: true
+  history_struct:
+    event_time_alias: "event_time"
+    item_alias: "item_id"
+    dwell_alias: "dwell_seconds"
+  metrics:
+    top_ks: [5, 10, 20, 50, 100]
+  # 可选：仅命令行独立评估时使用（工作流直接用当次 save_path 作为预测表）
+  # recall_routes:
+  #   - route_name: "tag"
+  #     parquet_path: "data/middle/tag_recall/recall_tag_behavior_tfidf_test/2025-03-01"
