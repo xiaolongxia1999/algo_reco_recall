@@ -13,6 +13,11 @@ from py4j.java_gateway import java_import
 
 from conf.system import PathConfig
 
+# doris 配置里给 Spark JDBC 用的项，不可传给 pymysql.connect
+_DORIS_PYMYSQL_SKIP_KEYS = frozenset(
+    {"driver", "jdbc_fetch_size", "jdbc_query_timeout", "jdbc_socket_timeout_ms"}
+)
+
 
 class ExecuteType:
 
@@ -23,12 +28,13 @@ class ExecuteType:
 
 class DorisHelper:
 
-    def __init__(self, spark, props, fetchsize=1000, timeout=300):
+    def __init__(self, spark, props, fetchsize=None, timeout=None):
         self.spark = spark
         self.props = props
         self.driver_name = props['driver']
-        self.fetchsize = fetchsize
-        self.timeout = timeout
+        # 大查询（如多日行为明细 JDBC 落盘）默认 300s 易触发 Doris「Unknown thread id」；可用 props 或入参覆盖
+        self.fetchsize = int(fetchsize if fetchsize is not None else props.get('jdbc_fetch_size', 1000))
+        self.timeout = int(timeout if timeout is not None else props.get('jdbc_query_timeout', 300))
 
     def connect_doris(self, db=None):
         import pymysql
@@ -66,6 +72,9 @@ class DorisHelper:
             jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
         else:
             jdbc_url = f"jdbc:mysql://{host}/{database}?useSSL=false"
+        sock_ms = self.props.get('jdbc_socket_timeout_ms')
+        if sock_ms is not None:
+            jdbc_url += f"&socketTimeout={int(sock_ms)}"
         properties = {
             "user": user,
             "password": password,
@@ -111,7 +120,11 @@ class DorisHelper:
 
     def execute_doris_sql(self, sql):
         connection = None
-        props = {k:v for k,v in dict(self.props).items() if k not in ['driver'] }
+        props = {
+            k: v
+            for k, v in dict(self.props).items()
+            if k not in _DORIS_PYMYSQL_SKIP_KEYS
+        }
 
         try:
             connection = pymysql.connect(**props)

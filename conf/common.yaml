@@ -47,6 +47,10 @@ doris:
   password: 'vd__s0isfoZe_1DT'
   database: 'muslim.ai_muslim'
   driver: 'com.mysql.jdbc.Driver'
+  # Spark JDBC 读 Doris：多日/大结果集时避免 queryTimeout 过短导致 FE 清理线程后报 Unknown thread id
+  jdbc_fetch_size: 10000
+  jdbc_query_timeout: 7200
+  jdbc_socket_timeout_ms: 7200000
 
 mysql:
   host: '172.28.230.242'
