@@ -250,21 +250,27 @@ class TagBehaviorRecallWorkflow:
         else:
             use_assembled = bool(_cfg_get(ev_yaml, 'skip_labels', False))
             label_df, df_raw_uq = self.gen_eval(use_assembled_cache=use_assembled)
-        recall_df = self.spark.read.parquet(save_path)
-        pred_df = evaluator.predictions_df_from_recall_parquet(recall_df)
-        result = evaluator.run_metrics(
-            label_df, pred_df, route_name=route_name, df_raw_for_label=df_raw_uq
-        )
-        summ = result.get('summary')
-        log.logger.info(f'========== 离线评估指标 route={route_name} ==========')
-        if summ is not None:
-            log.logger.info('\n' + summ.to_string())
-        else:
-            log.logger.warning('未得到评估 summary（请检查 evaluate 配置与召回 parquet schema）')
-        mp = result.get('metric_path')
-        if mp:
-            log.logger.info(f'指标已写入: {mp}')
-        return mp
+        # 物化后再跑指标：后续同路径 overwrite 会删 part 文件，避免未结束的 scan 仍指向旧路径
+        recall_df = self.spark.read.parquet(save_path).cache()
+        try:
+            _nr = recall_df.count()
+            log.logger.info(f'eval recall parquet materialized: rows={_nr}, path={save_path}')
+            pred_df = evaluator.predictions_df_from_recall_parquet(recall_df)
+            result = evaluator.run_metrics(
+                label_df, pred_df, route_name=route_name, df_raw_for_label=df_raw_uq
+            )
+            summ = result.get('summary')
+            log.logger.info(f'========== 离线评估指标 route={route_name} ==========')
+            if summ is not None:
+                log.logger.info('\n' + summ.to_string())
+            else:
+                log.logger.warning('未得到评估 summary（请检查 evaluate 配置与召回 parquet schema）')
+            mp = result.get('metric_path')
+            if mp:
+                log.logger.info(f'指标已写入: {mp}')
+            return mp
+        finally:
+            recall_df.unpersist(blocking=True)
 
     def run(self):
         score_cfg = self.cfg.score

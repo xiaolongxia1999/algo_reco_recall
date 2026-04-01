@@ -5,6 +5,8 @@
 """
 import json
 import os.path as osp
+import shutil
+import uuid
 from typing import Optional
 
 from pyspark.sql import functions as F
@@ -82,11 +84,27 @@ def overwrite_recall_parquet_exclude_labels_then_truncate(
     output_limit: int,
     post_list_col: str = 'post_list',
 ):
-    """读取 recall_path，剔除 label 后截断，覆盖写回原路径。"""
+    """
+    读取 recall_path，剔除 label 后截断，覆盖写回原路径。
+
+    先写入同级临时目录再 ``shutil.move`` 替换，避免对同一路径 ``overwrite`` 删掉
+    ``part-*`` 时，其它尚未结束的 Spark 任务仍引用旧文件列表导致 FileNotFoundException。
+    """
     recall_path = osp.abspath(recall_path)
     recall_df = spark.read.parquet(recall_path)
     out = spark_df_exclude_labels_then_truncate(recall_df, label_df, user_col, output_limit, post_list_col)
-    out.write.mode('overwrite').option('compression', 'zstd').parquet(recall_path)
+    tmp_path = f'{recall_path}_tmp_replace_{uuid.uuid4().hex[:12]}'
+    try:
+        out.write.mode('overwrite').option('compression', 'zstd').parquet(tmp_path)
+        if not osp.isdir(tmp_path):
+            raise RuntimeError(f'temp parquet dir missing after write: {tmp_path}')
+        if osp.isdir(recall_path):
+            shutil.rmtree(recall_path)
+        shutil.move(tmp_path, recall_path)
+    except Exception:
+        if osp.isdir(tmp_path):
+            shutil.rmtree(tmp_path, ignore_errors=True)
+        raise
     log.logger.info(
         f'recall parquet overwritten after label-exclude+truncate: path={recall_path}, '
         f'output_limit={output_limit}'
