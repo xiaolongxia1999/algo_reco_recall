@@ -161,7 +161,7 @@ def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
         total_cnt = int(one['user_cnt']) if one is not None and one['user_cnt'] is not None else 0
         log.logger.info(f'{desc} 当日全表去重用户总数: {total_cnt}')
 
-        if tbl == DORIS_RECALL_POST_LIST:
+        if tbl == DORIS_RECALL_POST_LIST_TXT:
             main_rows = rows
 
     records = [
