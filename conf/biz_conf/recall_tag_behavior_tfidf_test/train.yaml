@@ -1,6 +1,6 @@
 data:
   # 近 N 天（不含 dt 当天），用于计算用户标签偏好
-  days: 1
+  days: 7
 
   # 行为明细 SQL（Doris/StarRocks 可执行的 SQL 模板），占位符 {{dt}}
   behavior_sql_file: dwd_muslim_user_post_behavior_detail_daily
@@ -59,7 +59,7 @@ evaluate:
   skip_labels: false
   data:
     sql_file: dwd_muslim_user_item_behavior_events_for_eval
-    history_days: 1
+    history_days: 7
     input_cols:
       user_col: "user_id"
       item_col: "item_id"
@@ -69,7 +69,7 @@ evaluate:
     min_dwell_seconds: 5
     only_postimage: false
   label:
-    label_days: 1
+    label_days: 7
     label_min_dwell_seconds: 5
     require_page_visit: true
   history_struct:
