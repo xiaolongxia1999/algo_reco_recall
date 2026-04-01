@@ -11,7 +11,8 @@ score = tfidf(tag) * time_decay(dt_event) * behavior_weight * behavior_value
     - 对 is_* 行为：0/1
     - 对 total_dwell_s：使用 log1p(total_dwell_s) 作为强度（可按需调整）
 
-输出：parquet，包含 user_id, tag, score, dt（任务日期）
+输出：本地 parquet；可选 ``save.middle_target_table`` 写入 Doris；
+离线评估 xlsx 可追加 Doris 中间表按 recall_partition 统计的生效用户数，并钉钉告警（对齐 ``day_recall_dwell_workflow_split_als``）。
 """
 
 from __future__ import annotations
@@ -21,13 +22,14 @@ import json
 import math
 import os
 import os.path as osp
-from typing import Dict
+from typing import Dict, Optional
 
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 from conf.system import PathConfig
 from lib import log
+from utils.alarm_util import gen_alarm
 from utils.common_util import compress_to_gzip_base64
 from spark_util import _init_spark
 from utils import common_util, date_util
@@ -35,7 +37,14 @@ from utils.spark_util import DorisHelper
 from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
 from recall.core.dwell_offline_evaluate import _cfg_get
 from recall.core.evaluate import DwellRecallEvaluate
+from recall.core.recall_postprocess import overwrite_recall_parquet_exclude_labels_then_truncate
 from recall.core.tag_tfidf_stat import TagTfidfStat
+from recall.day_recall_dwell_workflow_split_als import (
+    append_recall_user_stats_to_metric_excel,
+    doris_recall_post_list_user_stats_pdf,
+    load_and_save,
+    log_merged_recall_partition_user_stats,
+)
 
 
 def _parse_args():
@@ -219,19 +228,28 @@ class TagBehaviorRecallWorkflow:
             self.iteration, self.dt, spark=self.spark, cfg=self.cfg
         ).gen_eval(use_assembled_cache=use_assembled_cache)
 
-    def _maybe_run_evaluate(self, save_path: str) -> None:
-        """若 train.yaml 含 ``evaluate`` 且 ``enabled`` 为真，对本次召回落盘路径做离线指标并打印。"""
+    def _maybe_run_evaluate(
+        self,
+        save_path: str,
+        *,
+        label_df_cached=None,
+        df_raw_uq_cached=None,
+    ) -> Optional[str]:
+        """若 train.yaml 含 ``evaluate`` 且 ``enabled`` 为真，对本次召回落盘路径做离线指标；返回指标 xlsx 路径。"""
         ev_yaml = _cfg_get(self.cfg, 'evaluate')
         if not ev_yaml:
-            return
+            return None
         if not bool(_cfg_get(ev_yaml, 'enabled', True)):
             log.logger.info('evaluate.enabled=false，跳过离线评估')
-            return
+            return None
         route_name = str(save_cfg.recall_partition) if (save_cfg := self.cfg.save) else 'tag_recall'
         log.logger.info(f'offline evaluate start: path={save_path}, route={route_name}')
         evaluator = DwellRecallEvaluate(self.iteration, self.dt, spark=self.spark, cfg=self.cfg)
-        use_assembled = bool(_cfg_get(ev_yaml, 'skip_labels', False))
-        label_df, df_raw_uq = self.gen_eval(use_assembled_cache=use_assembled)
+        if label_df_cached is not None and df_raw_uq_cached is not None:
+            label_df, df_raw_uq = label_df_cached, df_raw_uq_cached
+        else:
+            use_assembled = bool(_cfg_get(ev_yaml, 'skip_labels', False))
+            label_df, df_raw_uq = self.gen_eval(use_assembled_cache=use_assembled)
         recall_df = self.spark.read.parquet(save_path)
         pred_df = evaluator.predictions_df_from_recall_parquet(recall_df)
         result = evaluator.run_metrics(
@@ -246,6 +264,7 @@ class TagBehaviorRecallWorkflow:
         mp = result.get('metric_path')
         if mp:
             log.logger.info(f'指标已写入: {mp}')
+        return mp
 
     def run(self):
         score_cfg = self.cfg.score
@@ -254,9 +273,17 @@ class TagBehaviorRecallWorkflow:
         tag_post_top_k = int(getattr(score_cfg, "tag_post_top_k", 3) or 3)
         top_n = int(getattr(save_cfg, "top_n", 200) or 200)
 
+        ev_yaml = _cfg_get(self.cfg, 'evaluate')
+        eval_on = bool(ev_yaml and _cfg_get(ev_yaml, 'enabled', True))
+        label_df = None
+        df_raw_uq = None
+        if eval_on:
+            use_asm = bool(_cfg_get(ev_yaml, 'skip_labels', False))
+            label_df, df_raw_uq = self.gen_eval(use_assembled_cache=use_asm)
+
         log.logger.info(
             f"tag recall workflow start: iteration={self.iteration}, dt={self.dt}, "
-            f"days={int(self.cfg.data.days)}, tag_post_top_k={tag_post_top_k}, top_n={top_n}"
+            f"days={int(self.cfg.data.days)}, tag_post_top_k={tag_post_top_k}, top_n={top_n}, eval_on={eval_on}"
         )
         log.logger.info(f"behavior_weights keys={list(weights.keys())}")
 
@@ -333,10 +360,15 @@ class TagBehaviorRecallWorkflow:
         )
         log.logger.info(f"user-post scored ready: rows={user_post.count()}")
 
-        # 4) 每用户取 topN，输出为 post_list（压缩 json map）
+        # 4) 每用户按 score 排序；开启离线评估时不在此截断 top_n（先保留全量候选，评估后再按 label 剔除并截断）
         w2 = Window.partitionBy("user_id").orderBy(F.desc("score"))
-        user_post_ranked = user_post.withColumn("rank", F.row_number().over(w2)).where(F.col("rank") <= F.lit(top_n))
-        log.logger.info(f"user-post ranked(topN) ready: rows={user_post_ranked.count()}, top_n={top_n}")
+        user_post_ranked = user_post.withColumn("rank", F.row_number().over(w2))
+        if not eval_on:
+            user_post_ranked = user_post_ranked.where(F.col("rank") <= F.lit(top_n))
+        log.logger.info(
+            f"user-post ranked ready: rows={user_post_ranked.count()}, "
+            f"pre_trunc_top_n={None if eval_on else top_n}"
+        )
 
         df_list = user_post_ranked.groupBy("user_id").agg(
             F.collect_list(F.struct(F.col("post_id"), F.col("score"))).alias("items")
@@ -366,12 +398,43 @@ class TagBehaviorRecallWorkflow:
         os.makedirs(save_path, exist_ok=True)
         df_res.write.mode("overwrite").parquet(save_path)
         log.logger.info(f"saved tag->post recall: {save_path}, rows={df_res.count()}")
-        self._maybe_run_evaluate(save_path)
+
+        metric_path = self._maybe_run_evaluate(
+            save_path,
+            label_df_cached=label_df if eval_on else None,
+            df_raw_uq_cached=df_raw_uq if eval_on else None,
+        )
+        user_col = str(self.cfg.data.input_cols.user_col)
+        if eval_on and label_df is not None:
+            overwrite_recall_parquet_exclude_labels_then_truncate(
+                self.spark, save_path, label_df, user_col, top_n
+            )
+
+        doris_stream_load_done = False
+        if save_cfg and _cfg_get(save_cfg, 'middle_target_table'):
+            log_merged_recall_partition_user_stats(self.spark, save_path, user_col)
+            log.logger.info('start write Doris (stream load)...')
+            load_and_save(self.iteration, self.dt, self.spark, save_path)
+            doris_stream_load_done = True
+            log.logger.info('write Doris done!')
+        elif save_cfg and not _cfg_get(save_cfg, 'middle_target_table'):
+            log.logger.warning('未配置 save.middle_target_table，跳过 Doris 写入')
+
+        if metric_path and doris_stream_load_done:
+            user_stats_pdf = doris_recall_post_list_user_stats_pdf(self.spark, self.dt, user_col)
+            append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf)
+
+        if metric_path:
+            gen_alarm(metric_path, ['recall'], iteration=self.iteration)
 
 
 if __name__ == "__main__":
     log.init_logger("spark")
     args = _parse_args()
-    wf = TagBehaviorRecallWorkflow(args.iteration, args.dt)
-    wf.run()
+    try:
+        wf = TagBehaviorRecallWorkflow(args.iteration, args.dt)
+        wf.run()
+    except Exception as e:
+        log.logger.error(e)
+        gen_alarm(None, ['recall'], iteration=args.iteration)
 

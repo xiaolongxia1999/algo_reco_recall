@@ -233,6 +233,13 @@ class DwellRecallEvaluate(object):
         pred_c = prediction_col or self.PREDICTION_COL
         metrics_ev = ev.metrics
 
+        save_c = _cfg_get(self.cfg, 'save')
+        online_lim = None
+        if save_c is not None:
+            tn = _cfg_get(save_c, 'top_n')
+            if tn is not None:
+                online_lim = int(tn)
+
         p, summary = run_offline_dwell_evaluate(
             self.spark,
             self.iteration,
@@ -244,6 +251,7 @@ class DwellRecallEvaluate(object):
             pred_c,
             str(route_name),
             df_raw_for_label,
+            online_list_limit=online_lim,
         )
         return {
             'metric_path': p,

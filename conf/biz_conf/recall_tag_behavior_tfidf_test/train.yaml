@@ -41,6 +41,15 @@ save:
   recall_partition: tag
   # 召回结果每用户取 topN（用于帖子召回）
   top_n: 200
+  # 评估完成后 stream load 到 Doris 中间表（与 day_recall_dwell_workflow_split_als 一致；不配置则跳过写入）
+  middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
+  output_cols:
+    - user_id
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+  partition_col: 'dt'
 
 # 工作流在 df_res 写入 save_path 后：gen_eval 构建 label（缓存见 tag_behavior_cache/eval），再 run_metrics 与预测表内连接评估
 # 独立跑: python -m recall.core.evaluate --iteration ... --dt ... （需配置 recall_routes）

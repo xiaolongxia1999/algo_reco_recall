@@ -14,7 +14,9 @@ from pyspark.sql.window import Window
 from conf.system import PathConfig
 from lib import log
 from recall.core import metric
+from recall.core.recall_postprocess import online_served_recall_list_size_udf
 from utils import date_util
+from utils.alarm_util import AVG_RECALL_ITEM_COUNT_NAME
 from utils.common_util import decompress_from_gzip_base64
 
 
@@ -114,6 +116,7 @@ def run_offline_dwell_evaluate(
     prediction_col,
     route_name,
     df_raw_for_label,
+    online_list_limit=None,
 ):
     """
     与 DwellRecallWorkflowSplitAls.evaluate 相同指标与落盘风格。
@@ -122,6 +125,7 @@ def run_offline_dwell_evaluate(
     :param predictions_df: user_col + 预测物品序列列 ``prediction_col``（array<string>，有序）
     :param prediction_col: 预测列名，如 ``predictions``
     :param df_raw_for_label: 可选 user+item 粒度聚合 dwell，用于命中播放时长类指标
+    :param online_list_limit: 与线上一致，剔除 label 后截断长度（如 save.top_n / route.limit）；None 则只剔除不截断
     """
     user_col = cfg_data_input_cols.user_col
     item_col = cfg_data_input_cols.item_col
@@ -223,6 +227,20 @@ def run_offline_dwell_evaluate(
     except Exception as e:
         log.logger.warning(f'hit dwell/count metrics compute failed: {e}')
 
+    # 平均「线上实际推送」条数：与 recall_postprocess 一致（去 label 内历史物品后再截断 online_list_limit）
+    avg_recall_item_count = 0.0
+    try:
+        _sz_udf = online_served_recall_list_size_udf(online_list_limit)
+        _arc = (
+            joined.withColumn('_online_n', _sz_udf(F.col('recall_list'), F.col('label_list')))
+            .agg(F.avg(F.col('_online_n')).alias('_avg_rc'))
+            .collect()[0]
+        )
+        if _arc is not None and _arc['_avg_rc'] is not None:
+            avg_recall_item_count = float(_arc['_avg_rc'])
+    except Exception as e:
+        log.logger.warning(f'avg online-served recall item count failed: {e}')
+
     summary = metric.summary(joined, truth_col='label_list', prediction_col='recall_list', ndcg_k=None, top_ks=top_ks)
     summary['route'] = route_name
     summary['name'] = summary.index
@@ -252,6 +270,11 @@ def run_offline_dwell_evaluate(
                             'metric(%)': f'{float(avg_hit_count_per_user):.4f}'
                             if avg_hit_count_per_user is not None
                             else 'NA',
+                        },
+                        {
+                            'route': route_name,
+                            'name': AVG_RECALL_ITEM_COUNT_NAME,
+                            'metric(%)': f'{avg_recall_item_count:.4f}',
                         },
                     ]
                 ),

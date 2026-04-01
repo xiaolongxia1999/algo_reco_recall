@@ -53,13 +53,17 @@ from conf.system import PathConfig
 from lib import log
 from recall.core import metric
 from recall.core.als import als_implicit_params_from_cfg, get_user_item_embedding
+from recall.core.recall_postprocess import (
+    online_served_recall_list_size_udf,
+    overwrite_recall_parquet_exclude_labels_then_truncate,
+)
 from recall.core.matrix_rating_preprocess import MatrixRatingPreprocessor
 from recall.core.ann_search import distribute_ann_search_faiss
 from recall.route.ucf import ucf
 from recall.route.icf import icf
 from spark_util import _init_spark
 from utils import common_util, date_util
-from utils.alarm_util import gen_alarm, USER_EFFECTIVE_METRIC_NAME
+from utils.alarm_util import AVG_RECALL_ITEM_COUNT_NAME, gen_alarm, USER_EFFECTIVE_METRIC_NAME
 from utils.common_util import decompress_from_gzip_base64
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
@@ -379,7 +383,15 @@ class DwellRecallWorkflowSplitAls(object):
         return label_df
 
     @timing
-    def evaluate(self, recall_path, route_name, label_df=None, sample_items_df=None, sample_item_cnt=None):
+    def evaluate(
+        self,
+        recall_path,
+        route_name,
+        label_df=None,
+        sample_items_df=None,
+        sample_item_cnt=None,
+        online_list_limit=None,
+    ):
         user_col = self.cfg.data.input_cols.user_col
         top_ks = list(self.cfg.evaluate.top_ks)
 
@@ -531,14 +543,27 @@ class DwellRecallWorkflowSplitAls(object):
                 avg_hit_playtime = float(avg_row['avgA']) if avg_row and avg_row['avgA'] is not None else 0.0
         except Exception as e:
             log.logger.warning(f'hit dwell/count metrics compute failed: {e}')
+
+        avg_recall_item_count = 0.0
+        try:
+            _sz_udf = online_served_recall_list_size_udf(online_list_limit)
+            _arc = (
+                joined.withColumn('_online_n', _sz_udf(F.col('recall_list'), F.col('label_list')))
+                .agg(F.avg(F.col('_online_n')).alias('_avg_rc'))
+                .collect()[0]
+            )
+            if _arc is not None and _arc['_avg_rc'] is not None:
+                avg_recall_item_count = float(_arc['_avg_rc'])
+        except Exception as e:
+            log.logger.warning(f'avg online-served recall item count failed: {e}')
+
         summary = metric.summary(joined, truth_col='label_list', prediction_col='recall_list', ndcg_k=None, top_ks=top_ks)
         summary['route'] = route_name
         summary['name'] = summary.index
         summary = summary[['route', 'name', 'metric(%)']]
 
-        # 追加两项新指标
+        # 追加扩展指标
         try:
-            import pandas as pd
             summary = pd.concat(
                 [
                     summary,
@@ -556,6 +581,11 @@ class DwellRecallWorkflowSplitAls(object):
                                 'route': route_name,
                                 'name': 'avg_hit_count_per_user',
                                 'metric(%)': f'{float(avg_hit_count_per_user):.4f}' if avg_hit_count_per_user is not None else 'NA',
+                            },
+                            {
+                                'route': route_name,
+                                'name': AVG_RECALL_ITEM_COUNT_NAME,
+                                'metric(%)': f'{avg_recall_item_count:.4f}',
                             },
                         ]
                     ),
@@ -801,6 +831,7 @@ class DwellRecallWorkflowSplitAls(object):
                     item_id_col=item_col, output_col='post_list',
                     limit=int(limit_v), ann_search_path=u_similar_path,
                     recall_partition=part_name,
+                    internal_truncate=False,
                 )
                 log.logger.info(f'[{route_key}] ucf recall done: {save_path}')
             else:
@@ -818,6 +849,7 @@ class DwellRecallWorkflowSplitAls(object):
                     limit=int(limit_v), ann_search_path=i_similar_path,
                     recall_partition=part_name,
                     recent_n=recent_n,
+                    internal_truncate=False,
                 )
                 log.logger.info(f'[{route_key}] icf recall done: {save_path}')
 
@@ -828,9 +860,14 @@ class DwellRecallWorkflowSplitAls(object):
                 label_df=label_df,
                 sample_items_df=sample_items_df,
                 sample_item_cnt=sample_item_cnt,
+                online_list_limit=int(limit_v),
             )
             recall_metrics[route_key] = metric_path
             recall_summaries[route_key] = summary_df
+            # 离线指标基于完整召回；落盘 / Doris 前剔除 label 内已观看物品再按 limit 截断
+            overwrite_recall_parquet_exclude_labels_then_truncate(
+                self.spark, save_path, label_df, user_col, int(limit_v)
+            )
             recall_result_paths.append(save_path)
 
         if not recall_metrics:

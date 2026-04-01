@@ -17,7 +17,7 @@ from utils.common_util import compress_to_gzip_base64
 
 
 def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='ucf',
-        similar_id_col='similar_ids', similar_score_col='similar_scores'):
+        similar_id_col='similar_ids', similar_score_col='similar_scores', internal_truncate=True):
     # dt = '2025-07-01'
     # id_col = 'user_id'
     # behave_col = 'item_list'
@@ -25,7 +25,7 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     # time_col = 'exposure_timestamp'    # 曝光时间
     # similar_score_col = 'similarity_score'
     # output_col = 'post_list'     # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
-    # limit = 100                    # 最多召回数
+    # limit = 100                    # internal_truncate=True 时 pandas 内最多保留条数；False 时不截断（供后续按 label 剔除再截断）
     #
     # recall_partition = 'ucf'        # 召回路名
 
@@ -59,8 +59,10 @@ def ucf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
             if str(recall_score[item_id]).lower() == 'nan':
                 recall_score[item_id] = 0.0
 
-        trunc_map = sorted(recall_score.items(), key=lambda x:x[1], reverse=True)[:limit]
-        trunc_map = [(k,round(v, 2)) for k,v in trunc_map]  # 保留2位小数,防止占存储过大
+        ordered = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)
+        if internal_truncate:
+            ordered = ordered[: int(limit)]
+        trunc_map = [(k, round(v, 2)) for k, v in ordered]  # 保留2位小数,防止占存储过大
         json_str = json.dumps(dict(trunc_map))
         compressed = compress_to_gzip_base64(json_str)
         pdf_res = pd.DataFrame([{id_col: id_val, output_col: compressed}])

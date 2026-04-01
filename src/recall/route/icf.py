@@ -17,7 +17,7 @@ from utils.common_util import compress_to_gzip_base64
 
 
 def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20,
-        similar_id_col='similar_ids', similar_score_col='similar_scores'):
+        similar_id_col='similar_ids', similar_score_col='similar_scores', internal_truncate=True):
 
     # dt = '2025-07-01'
     # id_col = 'user_id'
@@ -29,7 +29,7 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     # similar_score_col = 'similar_scores'  # 返回结果列:相似id列表，对应相似分
     # recall_partition = 'icf'
     #
-    # limit = 100  # 最多召回数
+    # limit = 100  # internal_truncate=True 时 pandas 内最多保留条数；False 时不截断
     # recent_n = 20  # 最近的N条行为
     # output_col = 'post_list'  # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
     #
@@ -96,8 +96,10 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
         for item_id in dic_score:
             recall_score[item_id] = float(dic_score[item_id][0] / dic_score[item_id][1])
 
-        trunc_map = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)[:limit]
-        trunc_map = [(k, round(v, 2)) for k, v in trunc_map]  # 保留2位小数,防止占存储过大
+        ordered = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)
+        if internal_truncate:
+            ordered = ordered[: int(limit)]
+        trunc_map = [(k, round(v, 2)) for k, v in ordered]  # 保留2位小数,防止占存储过大
         json_str = json.dumps(dict(trunc_map))
         compressed = compress_to_gzip_base64(json_str)
         pdf_res = pd.DataFrame([{id_col: id_val, output_col: compressed}])

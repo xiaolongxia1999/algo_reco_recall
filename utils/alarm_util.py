@@ -85,6 +85,8 @@ class DingTalkRobot:
 
 
 USER_EFFECTIVE_METRIC_NAME = '生效用户数'
+# 与 dwell_offline_evaluate / split_als 评估 xlsx 中追加行 name 一致：去 label 历史物品并按 top_n/limit 截断后的平均条数
+AVG_RECALL_ITEM_COUNT_NAME = '平均召回物品数'
 
 
 def _md_escape_cell(val):
@@ -137,13 +139,15 @@ def gen_alarm(metric_path, metrics=None, iteration=None):
         pdf_metric = pdf_metric.sort_values('route', ascending=True)
         pdf_users = pdf[pdf['name'] == USER_EFFECTIVE_METRIC_NAME]
         user_by_route = dict(zip(pdf_users['route'].astype(str), pdf_users['metric(%)'].astype(str)))
+        pdf_avg_n = pdf[pdf['name'] == AVG_RECALL_ITEM_COUNT_NAME]
+        avg_items_by_route = dict(zip(pdf_avg_n['route'].astype(str), pdf_avg_n['metric(%)'].astype(str)))
 
-        md_headers = ['序号', '召回名称', '召回率', '用户数']
+        md_headers = ['序号', '召回名称', '召回率', '平均召回物品数', '用户数']
         md_rows = []
         for i, (_, row) in enumerate(pdf_metric.iterrows(), start=1):
             r = str(row['route'])
             md_rows.append(
-                [i, r, str(row['metric(%)']), user_by_route.get(r, '-')]
+                [i, r, str(row['metric(%)']), avg_items_by_route.get(r, '-'), user_by_route.get(r, '-')]
             )
         table_md = markdown_table_left_aligned(md_headers, md_rows)
         succeed_msg = headers % ('成功', dt)
