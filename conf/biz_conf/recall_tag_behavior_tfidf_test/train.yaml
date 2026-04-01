@@ -1,6 +1,6 @@
 data:
   # 近 N 天（不含 dt 当天），用于计算用户标签偏好
-  days: 5
+  days: 1
 
   # 行为明细 SQL（Doris/StarRocks 可执行的 SQL 模板），占位符 {{dt}}
   behavior_sql_file: dwd_muslim_user_post_behavior_detail_daily
@@ -10,6 +10,12 @@ data:
 
   # tfidf 字典路径（tag -> tfidf）
   tfidf_json: data/middle/tag_tfidf.json
+
+  # 离线评估 label / 命中 dwell 与 item 列名（与 evaluate 用埋点明细中的 item_id 对齐）
+  input_cols:
+    user_col: "user_id"
+    item_col: "item_id"
+    dwell_col: "total_dwell_s"
 
 score:
   # 时间衰减：牛顿冷却（半衰期 15 天）
@@ -32,6 +38,38 @@ score:
 save:
   # 输出路径（parquet）
   out_dir: data/middle/tag_recall
-  recall_partition: tag_tfidf_behavior
+  recall_partition: tag
   # 召回结果每用户取 topN（用于帖子召回）
   top_n: 200
+
+# 工作流在 df_res 写入 save_path 后：gen_eval 构建 label（缓存见 tag_behavior_cache/eval），再 run_metrics 与预测表内连接评估
+# 独立跑: python -m recall.core.evaluate --iteration ... --dt ... （需配置 recall_routes）
+evaluate:
+  enabled: true
+  # true 时若 tag_behavior_cache/eval/assembled/<dt>/ 已有 parquet 则跳过明细聚合，直接读 label 与 df_raw_uq
+  skip_labels: false
+  data:
+    sql_file: dwd_muslim_user_item_behavior_events_for_eval
+    history_days: 1
+    input_cols:
+      user_col: "user_id"
+      item_col: "item_id"
+      time_col: "event_time"
+      event_dwell_col: "dwell_seconds"
+  filter:
+    min_dwell_seconds: 5
+    only_postimage: false
+  label:
+    label_days: 1
+    label_min_dwell_seconds: 5
+    require_page_visit: true
+  history_struct:
+    event_time_alias: "event_time"
+    item_alias: "item_id"
+    dwell_alias: "dwell_seconds"
+  metrics:
+    top_ks: [5, 10, 20, 50, 100]
+  # 可选：仅命令行独立评估时使用（工作流直接用当次 save_path 作为预测表）
+  # recall_routes:
+  #   - route_name: "tag"
+  #     parquet_path: "data/middle/tag_recall/recall_tag_behavior_tfidf_test/2025-03-01"

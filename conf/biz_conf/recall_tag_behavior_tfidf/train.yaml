@@ -32,6 +32,6 @@ score:
 save:
   # 输出路径（parquet）
   out_dir: data/middle/tag_recall
-  recall_partition: tag_tfidf_behavior
+  recall_partition: tag
   # 召回结果每用户取 topN（用于帖子召回）
   top_n: 200

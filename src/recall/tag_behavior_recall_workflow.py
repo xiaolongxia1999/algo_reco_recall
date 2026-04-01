@@ -33,6 +33,8 @@ from spark_util import _init_spark
 from utils import common_util, date_util
 from utils.spark_util import DorisHelper
 from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
+from recall.core.dwell_offline_evaluate import _cfg_get
+from recall.core.evaluate import DwellRecallEvaluate
 from recall.core.tag_tfidf_stat import TagTfidfStat
 
 
@@ -211,6 +213,40 @@ class TagBehaviorRecallWorkflow:
         w = F.lit(a) + (F.lit(1.0) - F.lit(a)) * F.exp(-F.lit(k) * days_ago_col)
         return F.greatest(F.lit(0.01), w)
 
+    def gen_eval(self, use_assembled_cache: bool = False):
+        """按 train.yaml ``evaluate`` 构建 label 与 user-item dwell 聚合（``tag_behavior_cache/eval``）。"""
+        return DwellRecallEvaluate(
+            self.iteration, self.dt, spark=self.spark, cfg=self.cfg
+        ).gen_eval(use_assembled_cache=use_assembled_cache)
+
+    def _maybe_run_evaluate(self, save_path: str) -> None:
+        """若 train.yaml 含 ``evaluate`` 且 ``enabled`` 为真，对本次召回落盘路径做离线指标并打印。"""
+        ev_yaml = _cfg_get(self.cfg, 'evaluate')
+        if not ev_yaml:
+            return
+        if not bool(_cfg_get(ev_yaml, 'enabled', True)):
+            log.logger.info('evaluate.enabled=false，跳过离线评估')
+            return
+        route_name = str(save_cfg.recall_partition) if (save_cfg := self.cfg.save) else 'tag_recall'
+        log.logger.info(f'offline evaluate start: path={save_path}, route={route_name}')
+        evaluator = DwellRecallEvaluate(self.iteration, self.dt, spark=self.spark, cfg=self.cfg)
+        use_assembled = bool(_cfg_get(ev_yaml, 'skip_labels', False))
+        label_df, df_raw_uq = self.gen_eval(use_assembled_cache=use_assembled)
+        recall_df = self.spark.read.parquet(save_path)
+        pred_df = evaluator.predictions_df_from_recall_parquet(recall_df)
+        result = evaluator.run_metrics(
+            label_df, pred_df, route_name=route_name, df_raw_for_label=df_raw_uq
+        )
+        summ = result.get('summary')
+        log.logger.info(f'========== 离线评估指标 route={route_name} ==========')
+        if summ is not None:
+            log.logger.info('\n' + summ.to_string())
+        else:
+            log.logger.warning('未得到评估 summary（请检查 evaluate 配置与召回 parquet schema）')
+        mp = result.get('metric_path')
+        if mp:
+            log.logger.info(f'指标已写入: {mp}')
+
     def run(self):
         score_cfg = self.cfg.score
         save_cfg = self.cfg.save
@@ -330,6 +366,7 @@ class TagBehaviorRecallWorkflow:
         os.makedirs(save_path, exist_ok=True)
         df_res.write.mode("overwrite").parquet(save_path)
         log.logger.info(f"saved tag->post recall: {save_path}, rows={df_res.count()}")
+        self._maybe_run_evaluate(save_path)
 
 
 if __name__ == "__main__":
