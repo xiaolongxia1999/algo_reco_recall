@@ -33,18 +33,35 @@ with oper as (
     group by user_id, post_id
 ),
 
+--buried_page_quit as (
+--    select
+--        '{{dt}}' as dt,
+--        cast(user_id as bigint) as user_id,
+--        json_extract_string(ext_info, '$.post_id') as post_id,
+--        json_extract_string(ext_info, '$.current_page_name') as current_page_name,
+--        cast(json_extract_string(ext_info, '$.durations') as bigint) as durations_s
+--    from ods_muslim.ods_kafka_sailfish_biz_buried_wemuslim_incr
+--    where dt = '{{dt}}'
+--      and event_id = '1000003'
+--      and event_name = 'page_quit'
+--      and json_extract_string(ext_info, '$.current_page_name') in ('postimage', 'postinfo')
+--      and coalesce(json_extract_string(ext_info, '$.post_id'), '') <> ''
+--      and coalesce(json_extract_string(ext_info, '$.durations'), '') <> ''
+--      and user_id is not null
+--      and user_id <> '-1'
+--),
+
 buried_page_quit as (
     select
         '{{dt}}' as dt,
         cast(user_id as bigint) as user_id,
         json_extract_string(ext_info, '$.post_id') as post_id,
-        json_extract_string(ext_info, '$.current_page_name') as current_page_name,
+        current_page_name,
         cast(json_extract_string(ext_info, '$.durations') as bigint) as durations_s
-    from ods_muslim.ods_kafka_sailfish_biz_buried_wemuslim_incr
+    from dwd_muslim.dwd_muslim_sailfish_biz_buried_page_quit_explode_duration_incr
     where dt = '{{dt}}'
-      and event_id = '1000003'
       and event_name = 'page_quit'
-      and json_extract_string(ext_info, '$.current_page_name') in ('postimage', 'postinfo')
+      and current_page_name in ('postimage', 'postinfo')
       and coalesce(json_extract_string(ext_info, '$.post_id'), '') <> ''
       and coalesce(json_extract_string(ext_info, '$.durations'), '') <> ''
       and user_id is not null

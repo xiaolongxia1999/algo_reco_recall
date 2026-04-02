@@ -2,22 +2,23 @@
 -- 与 dwd_muslim_user_item_dwell_from_buried 同源埋点，本脚本不做 user+item 聚合，便于按时间排序、按阈值筛选序列
 -- 占位符: {{dt}}
 
-with buried_page_visit as (
-    select user_id
-         , json_extract_string(ext_info, '$.post_id')                         as post_id
-         , json_extract_string(ext_info, '$.current_page_name')               as current_page_name
-         , cast(json_extract_string(ext_info, '$.durations') as bigint)      as dwell_seconds
-         , event_time
-         , uuid
-    from ods_muslim.ods_kafka_sailfish_biz_buried_wemuslim_incr
+with buried_page_quit as (
+    select
+        '{{dt}}' as dt,
+        cast(user_id as bigint) as user_id,
+        json_extract_string(ext_info, '$.post_id') as post_id,
+        current_page_name,
+        cast(json_extract_string(ext_info, '$.durations') as bigint) as dwell_seconds,
+        event_time,
+        uuid
+    from dwd_muslim.dwd_muslim_sailfish_biz_buried_page_quit_explode_duration_incr
     where dt = '{{dt}}'
-      and event_id = '1000003'
       and event_name = 'page_quit'
-      and json_extract_string(ext_info, '$.current_page_name') in ('postimage', 'postinfo')
-      and coalesce(json_extract_string(ext_info, '$.post_id'), '') != ''
-      and coalesce(json_extract_string(ext_info, '$.durations'), '') != ''
-      and user_id <> '-1'
+      and current_page_name in ('postimage', 'postinfo')
+      and coalesce(json_extract_string(ext_info, '$.post_id'), '') <> ''
+      and coalesce(json_extract_string(ext_info, '$.durations'), '') <> ''
       and user_id is not null
+      and user_id <> '-1'
 )
 
 select user_id

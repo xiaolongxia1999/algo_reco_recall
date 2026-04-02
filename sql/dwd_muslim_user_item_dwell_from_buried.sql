@@ -6,23 +6,21 @@
 -- Doris 解析 JSON 使用 json_extract_string(json_str, path)；老版本若无此函数可试 get_json_string(ext_info, '$.post_id')
 -- 说明: durations 单位以埋点为准（本次确认为秒）；若 JSON 路径不同请改路径参数
 
-with buried_page_visit as (
-    select user_id
-         ,json_extract_string(ext_info, '$.post_id')              as post_id
-         ,json_extract_string(ext_info, '$.current_page_name')    as current_page_name
-         -- durations 单位：秒
-         ,cast(json_extract_string(ext_info, '$.durations') as bigint) as durations_s
-         ,event_time
-         ,uuid
-    from ods_muslim.ods_kafka_sailfish_biz_buried_wemuslim_incr
+with buried_page_quit as (
+    select
+        '{{dt}}' as dt,
+        cast(user_id as bigint) as user_id,
+        json_extract_string(ext_info, '$.post_id') as post_id,
+        current_page_name,
+        cast(json_extract_string(ext_info, '$.durations') as bigint) as durations_s
+    from dwd_muslim.dwd_muslim_sailfish_biz_buried_page_quit_explode_duration_incr
     where dt = '{{dt}}'
-      and event_id = '1000003'
       and event_name = 'page_quit'
-      and json_extract_string(ext_info, '$.current_page_name') in ('postimage', 'postinfo')
-      and coalesce(json_extract_string(ext_info, '$.post_id'), '') != ''
-      and coalesce(json_extract_string(ext_info, '$.durations'), '') != ''
-      and user_id <> '-1'
+      and current_page_name in ('postimage', 'postinfo')
+      and coalesce(json_extract_string(ext_info, '$.post_id'), '') <> ''
+      and coalesce(json_extract_string(ext_info, '$.durations'), '') <> ''
       and user_id is not null
+      and user_id <> '-1'
 )
 
 select user_id
