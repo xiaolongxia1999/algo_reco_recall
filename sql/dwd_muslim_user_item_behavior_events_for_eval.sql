@@ -27,5 +27,5 @@ select user_id
      , event_time
      , current_page_name
      , uuid
-from buried_page_visit
+from buried_page_quit
 where dwell_seconds >= 0

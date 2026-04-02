@@ -30,7 +30,7 @@ select user_id
      ,sum(if(current_page_name = 'postimage', durations_s, 0))          as dwell_video_page_s
      ,count(1)                                                          as page_visit_cnt
      ,max(durations_s)                                                  as max_single_dwell_s
-from buried_page_visit
+from buried_page_quit
 where durations_s >= 0
 group by user_id
        ,post_id
