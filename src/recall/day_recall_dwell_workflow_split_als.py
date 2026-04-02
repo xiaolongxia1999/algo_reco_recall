@@ -135,7 +135,8 @@ def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
     仅正式表 ai_muslim.ai_muslim_algo_rec_recall_post_list 的结果写入指标 xlsx（与各路 recall_partition 对齐）。
     """
     common_cfg = _read_workflow_config(read_common=True)
-    doris_cfg = doris_read_props(common_cfg)
+    doris_cfg = doris_write_props(common_cfg)   # 入库的2张表用doris写账号,前者还未开
+    # doris_cfg = doris_read_props(common_cfg)
     helper = DorisHelper(spark, doris_cfg)
     db = doris_cfg['database']
     dt_lit = str(dt).replace("'", "''")
