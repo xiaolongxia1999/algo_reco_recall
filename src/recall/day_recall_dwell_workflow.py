@@ -26,6 +26,7 @@ from recall.route.icf import icf
 from spark_util import _init_spark
 from utils import common_util, date_util
 from utils.common_util import decompress_from_gzip_base64
+from utils.doris_cfg_util import doris_read_props
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
 
@@ -43,9 +44,10 @@ class DwellRecallWorkflow(object):
         self.dt = dt
         self.cfg = self._read_config(iteration)
         self.spark = _init_spark()
-        self.doris_cfg = self._read_config(read_common=True).doris
+        _common = self._read_config(read_common=True)
+        self.doris_cfg = doris_read_props(_common)
         self.helper = DorisHelper(self.spark, self.doris_cfg)
-        self.db = self.doris_cfg.database
+        self.db = self.doris_cfg['database']
 
     @staticmethod
     def _read_config(iteration=None, read_common=False):

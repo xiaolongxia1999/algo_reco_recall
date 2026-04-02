@@ -33,6 +33,7 @@ from utils.alarm_util import gen_alarm
 from utils.common_util import compress_to_gzip_base64
 from spark_util import _init_spark
 from utils import common_util, date_util
+from utils.doris_cfg_util import doris_read_props
 from utils.spark_util import DorisHelper
 from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
 from recall.core.dwell_offline_evaluate import _cfg_get
@@ -61,7 +62,7 @@ class TagBehaviorRecallWorkflow:
         self.cfg = self._read_config(iteration)
         self.common_cfg = self._read_config(read_common=True)
         self.spark = _init_spark()
-        self.doris_cfg = self.common_cfg.doris
+        self.doris_cfg = doris_read_props(self.common_cfg)
         self.helper = DorisHelper(self.spark, self.doris_cfg)
 
     @staticmethod

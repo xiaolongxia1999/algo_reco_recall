@@ -31,16 +31,16 @@ hdfs:
   user: 'demo'
   password: 'demo123'
 
-#doris:
-#  host: 'nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com'
-#  port: 3030
-#  user: 'ai_cl_muslim_doris_offline_ro'
-#  password: 'or_2d_tG0wtNhgW_'
-#  database: 'muslim.ai_muslim'
-#  driver: 'com.mysql.jdbc.Driver'
+doris_read:
+  host: 'nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com'
+  port: 3030
+  user: 'ai_cl_muslim_doris_offline_ro'
+  password: 'or_2d_tG0wtNhgW_'
+  database: 'muslim.ai_muslim'
+  driver: 'com.mysql.jdbc.Driver'
 
 # 特大权限
-doris:
+doris_write:
   host: 'nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com'
   port: 3030
   user: 'ai_cl_doris_offline_v2601'

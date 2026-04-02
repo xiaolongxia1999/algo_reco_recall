@@ -243,53 +243,41 @@ def clean_temp_table(tb, host, port, user, password):
 #     count_rows(props, 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', DT,'after')
 
 
-def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
-    # --------- 按你的环境修改 ---------
-    FE_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
-    FE_HTTP_PORT = 8030
-    USER = "ai_cl_doris_offline_v2601"
-    PASSWORD = "vd__s0isfoZe_1DT"
-
-    # Doris MySQL 端口通常 9030（如不同请改）
-    DORIS_MYSQL_HOST = "nlb-wnz7qrvegvzgotyrd1.eu-central-1.nlb.aliyuncs.com"
-    DORIS_MYSQL_PORT = 3030
-
-    # middle_tb = "tmp_ai.ai_muslim_algo_rec_recall_post_list_v1"
-    # TARGET_MIDDLE_TB = 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list'
+def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH, props):
+    """
+    Stream load 与 INSERT：使用 common.yaml 中 doris_write 传入的 props。
+    props: host, port, user, password, driver, database；可选 fe_http_host（默认同 host）、fe_http_port（默认 8030）。
+    """
+    host = props['host']
+    port = int(props['port'])
+    user = props['user']
+    password = props['password']
+    fe_host = props.get('fe_http_host') or host
+    fe_http_port = int(props.get('fe_http_port', 8030))
 
     DB, TABLE = middle_tb.split('.')
 
     print(f'stream upload path: {FILE_PATH}')
 
+    clean_temp_table(middle_tb, host, port, user, password)
 
-    clean_temp_table(middle_tb, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
-    # clean_temp_table(TARGET_MIDDLE_TB, DORIS_MYSQL_HOST, DORIS_MYSQL_PORT, USER, PASSWORD)
-
-    # 0):查看数据量
-    props = {
-        'host': DORIS_MYSQL_HOST,
-        'port': DORIS_MYSQL_PORT,
-        'user': USER,
-        'password': PASSWORD,
-    }
-    # 1) 直接调用 curl 执行 stream load
+    props_min = {'host': host, 'port': port, 'user': user, 'password': password}
     run_curl_stream_load(
-        user=USER,
-        password=PASSWORD,
-        fe_host=FE_HOST,
-        fe_port=FE_HTTP_PORT,
+        user=user,
+        password=password,
+        fe_host=fe_host,
+        fe_port=fe_http_port,
         db=DB,
         table=TABLE,
         file_path=FILE_PATH,
     )
 
-    count_rows(props, middle_tb, dt, 'tmp_ai','before')
-    # count_rows(props, TARGET_MIDDLE_TB, dt, 'ai_muslim','before')
+    count_rows(props_min, middle_tb, dt, 'tmp_ai', 'before')
 
     import time
+
     time.sleep(10)
 
-    # 2) 执行 SQL
     sql = f"""
         INSERT INTO {TARGET_MIDDLE_TB}
         SELECT user_id, post_list, recall_partition, create_time, update_time, dt
@@ -300,22 +288,29 @@ def run(dt, middle_tb, TARGET_MIDDLE_TB, FILE_PATH):
     print(f"insert to target sql: {sql}")
 
     doris_exec_sql(
-        host=DORIS_MYSQL_HOST,
-        port=DORIS_MYSQL_PORT,
-        user=USER,
-        password=PASSWORD,
+        host=host,
+        port=port,
+        user=user,
+        password=password,
         sql=sql,
     )
 
-    count_rows(props, middle_tb, dt, 'tmp_ai','after')
-    # count_rows(props, TARGET_MIDDLE_TB, dt, 'ai_muslim','after')
+    count_rows(props_min, middle_tb, dt, 'tmp_ai', 'after')
 
 
 
 if __name__ == "__main__":
+    import os.path as osp
 
-    # gen_data()
+    from utils.common_util import read_yml_as_dict
+    from utils.doris_cfg_util import doris_write_props
 
-    # main()
-
-    run('2026-01-25', 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1', 'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list', os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv'))
+    _cfg = read_yml_as_dict(osp.join(PathConfig.CONF_DIR, 'common.yaml'))
+    _props = doris_write_props(_cfg)
+    run(
+        '2026-01-25',
+        'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1',
+        'muslim.tmp_ai.ai_muslim_algo_rec_recall_post_list',
+        os.path.join(PathConfig.DATA_DIR, 'test_doris_hgen.csv'),
+        _props,
+    )

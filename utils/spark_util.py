@@ -173,7 +173,7 @@ class DorisHelper:
 
         if not middle_tb:
             middle_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
-        run(dt, middle_tb, save_table, save_path)
+        run(dt, middle_tb, save_table, save_path, self.props)
 
         if os.path.exists(save_path):
             os.remove(save_path)

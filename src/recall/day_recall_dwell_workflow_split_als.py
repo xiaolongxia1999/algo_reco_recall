@@ -65,6 +65,7 @@ from spark_util import _init_spark
 from utils import common_util, date_util
 from utils.alarm_util import AVG_RECALL_ITEM_COUNT_NAME, gen_alarm, USER_EFFECTIVE_METRIC_NAME
 from utils.common_util import decompress_from_gzip_base64
+from utils.doris_cfg_util import doris_read_props, doris_write_props
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
 
@@ -133,9 +134,10 @@ def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
     按 dt 查询 Doris：两张表均按 recall_partition 统计去重用户数并打日志；
     仅正式表 ai_muslim.ai_muslim_algo_rec_recall_post_list 的结果写入指标 xlsx（与各路 recall_partition 对齐）。
     """
-    doris_cfg = _read_workflow_config(read_common=True).doris
+    common_cfg = _read_workflow_config(read_common=True)
+    doris_cfg = doris_read_props(common_cfg)
     helper = DorisHelper(spark, doris_cfg)
-    db = doris_cfg.database
+    db = doris_cfg['database']
     dt_lit = str(dt).replace("'", "''")
     uid = str(user_col).replace('`', '')
     main_rows = []
@@ -250,8 +252,9 @@ def load_and_save(iteration, dt, spark, merged_parquet_path):
     df.write.mode('overwrite').option('compression', 'zstd').parquet(merged1_path)
     log.logger.info(f'save merge data at: {merged1_path}')
 
-    doris_cfg = DwellRecallWorkflowSplitAls._read_config(read_common=True).doris
-    helper = DorisHelper(spark, doris_cfg)
+    common_cfg = DwellRecallWorkflowSplitAls._read_config(read_common=True)
+    write_props = doris_write_props(common_cfg)
+    helper = DorisHelper(spark, write_props)
     df = spark.read.parquet(merged1_path)
     df = df.withColumn(partition_col, F.lit(dt))
     df1 = df.select(output_cols + [partition_col])
@@ -265,9 +268,10 @@ class DwellRecallWorkflowSplitAls(object):
         self.dt = dt
         self.cfg = self._read_config(iteration)
         self.spark = _init_spark()
-        self.doris_cfg = self._read_config(read_common=True).doris
+        _common = self._read_config(read_common=True)
+        self.doris_cfg = doris_read_props(_common)
         self.helper = DorisHelper(self.spark, self.doris_cfg)
-        self.db = self.doris_cfg.database
+        self.db = self.doris_cfg['database']
 
     @staticmethod
     def _read_config(iteration=None, read_common=False):

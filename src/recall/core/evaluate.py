@@ -24,6 +24,7 @@ from conf.system import PathConfig
 from lib import log
 from spark_util import _init_spark
 from utils import common_util, date_util
+from utils.doris_cfg_util import doris_read_props
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
 from utils.common_util import decompress_from_gzip_base64
@@ -65,9 +66,10 @@ class DwellRecallEvaluate(object):
         self.dt = dt
         self.cfg = cfg if cfg is not None else read_eval_config(iteration)
         self.spark = spark if spark is not None else _init_spark()
-        self.doris_cfg = read_eval_config(read_common=True).doris
+        _common = read_eval_config(read_common=True)
+        self.doris_cfg = doris_read_props(_common)
         self.helper = DorisHelper(self.spark, self.doris_cfg)
-        self.db = self.doris_cfg.database
+        self.db = self.doris_cfg['database']
 
     def _eval_cfg(self):
         ev = _cfg_get(self.cfg, 'evaluate')

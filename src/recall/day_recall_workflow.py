@@ -26,6 +26,7 @@ from recall.core import data_loader
 from recall.core import metric
 from utils import hive_util
 from utils import date_util
+from utils.doris_cfg_util import doris_read_props, doris_write_props
 from utils.spark_util import DorisHelper
 from utils.time_util import timing
 from lib import log
@@ -97,9 +98,10 @@ def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
     按 args 传入的 dt 查询 Doris：两张表均按 recall_partition 统计去重用户数并打日志；
     仅正式表 ai_muslim.ai_muslim_algo_rec_recall_post_list 的结果写入指标与钉钉告警（与各路 recall_partition 对齐）。
     """
-    doris_cfg = _read_config(read_common=True).doris
+    common_cfg = _read_config(read_common=True)
+    doris_cfg = doris_read_props(common_cfg)
     helper = DorisHelper(spark, doris_cfg)
-    db = doris_cfg.database
+    db = doris_cfg['database']
     dt_lit = str(dt).replace("'", "''")
     uid = str(user_col).replace('`', '')
     main_rows = []
@@ -272,8 +274,9 @@ def run(iteration, dt):
 
         log.logger.info("start load data...")
 
-        doris_cfg = _read_config(read_common=True).doris
-        db = doris_cfg.database
+        common_cfg = _read_config(read_common=True)
+        doris_cfg = doris_read_props(common_cfg)
+        db = doris_cfg['database']
         helper = DorisHelper(spark, doris_cfg)
         input_df = helper.doris_jdbc_read(sql, is_table=False, database=db, use_port=True)
         if filter_expr:
@@ -479,7 +482,8 @@ def test_load_data():
     to_dt = '2025-07-01'
 
     spark = _init_spark()
-    props = _read_config(read_common=True).doris
+    common_cfg = _read_config(read_common=True)
+    props = doris_read_props(common_cfg)
     helper = DorisHelper(spark, props)
 
     db = 'muslim.ai_muslim'
@@ -519,8 +523,10 @@ def load_and_save(iteration, dt):
     # df = _load()
     # log.logger.info(f"load data done!")
 
-    doris_cfg = _read_config(read_common=True).doris
-    helper = DorisHelper(spark, doris_cfg)
+    common_cfg = _read_config(read_common=True)
+    write_props = doris_write_props(common_cfg)
+    helper = DorisHelper(spark, write_props)
+    df = spark.read.parquet(path1)
     df = df.withColumn(partition_col, F.lit(dt))
 
 
@@ -533,8 +539,10 @@ def load_and_save(iteration, dt):
 
 def test_doris():
     spark = _init_spark()
-    props = _read_config(read_common=True).doris
-    helper = DorisHelper(spark, props)
+    common_cfg = _read_config(read_common=True)
+    read_props = doris_read_props(common_cfg)
+    write_props = doris_write_props(common_cfg)
+    helper = DorisHelper(spark, read_props)
 
     db = 'muslim.ai_muslim'
     use_port=True
@@ -548,7 +556,8 @@ def test_doris():
     print("数据集show")
 
     delete_sql = f"DELETE FROM ai_muslim.ai_muslim_algo_rec_recall_post_list WHERE dt = '2025-07-30' "
-    helper.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql, use_port=use_port)
+    helper_w = DorisHelper(spark, write_props)
+    helper_w.doris_jdbc_write(df, 'ai_muslim.ai_muslim_algo_rec_recall_post_list', delete_sql=delete_sql, use_port=use_port)
     print("写入成功")
 
 
