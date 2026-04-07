@@ -97,9 +97,11 @@ def doris_recall_post_list_user_stats_pdf(spark, dt, user_col):
     """
     按 args 传入的 dt 查询 Doris：两张表均按 recall_partition 统计去重用户数并打日志；
     仅正式表 ai_muslim.ai_muslim_algo_rec_recall_post_list 的结果写入指标与钉钉告警（与各路 recall_partition 对齐）。
+
+    使用 doris_write 账号：doris_read（offline_ro）对中间表 ai_muslim_algo_rec_recall_post_list_txt 无列级 SELECT 权限，会报 Permission denied。
     """
     common_cfg = _read_config(read_common=True)
-    doris_cfg = doris_read_props(common_cfg)
+    doris_cfg = doris_write_props(common_cfg)
     helper = DorisHelper(spark, doris_cfg)
     db = doris_cfg['database']
     dt_lit = str(dt).replace("'", "''")
@@ -339,13 +341,13 @@ def run(iteration, dt):
     # save(save_path, table, cfg, dt, spark)
     load_and_save(iteration, dt)
     log.logger.info("write hive done!")
-    remove_persist()
     log.logger.info("Finished all task!")
 
     user_stats_pdf = doris_recall_post_list_user_stats_pdf(spark, dt, user_col)
     append_recall_user_stats_to_metric_excel(metric_path, user_stats_pdf)
     gen_alarm(metric_path, ['recall'], iteration=iteration)
 
+    remove_persist()
 
 @timing
 def evaluate(df_behavior, user_col, df_recall_result_paths, iteration):
