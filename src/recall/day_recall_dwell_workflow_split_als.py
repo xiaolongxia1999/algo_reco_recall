@@ -39,8 +39,13 @@ train.yaml 示例::
 命令行::
 
     python -m recall.day_recall_dwell_workflow_split_als --iteration recall_dwell_als_split --dt 2025-03-01
+
+evaluate 前默认将 ``label_df``、``df_raw_for_label`` 落盘到 ``tmp/dwell_split_eval_ckpt/`` 并 ``stop()`` 后重建
+SparkSession，以释放 ALS/ANN 等阶段的 JVM 堆占用，再读回数据做评估与后续合并写 Doris。
+关闭该行为：环境变量 ``DWELL_SPLIT_RESTART_BEFORE_EVALUATE=0``。
 """
 import argparse
+import gc
 import json
 import os
 import os.path as osp
@@ -269,19 +274,31 @@ class DwellRecallWorkflowSplitAls(object):
         self.dt = dt
         self.cfg = self._read_config(iteration)
         self.spark = _init_spark()
-        # 召回 parquet 的 post_list 为 gzip+base64 大字段。向量化读 Parquet 会为整批 binary 申请连续堆内存，
-        # 易出现「Cannot reserve additional contiguous bytes… requested ~8e7」与 Java heap OOM，Python 侧表现为 EOFError。
-        # Spark 官方 workaround：减小 columnarReaderBatchSize，或关闭 enableVectorizedReader。
+        self._configure_spark_parquet_for_recall_read()
+        _common = self._read_config(read_common=True)
+        self.doris_cfg = doris_read_props(_common)
+        self.helper = DorisHelper(self.spark, self.doris_cfg)
+        self.db = self.doris_cfg['database']
+
+    def _configure_spark_parquet_for_recall_read(self):
+        """读含大 post_list 的召回 Parquet 时降低向量化 batch、关闭 vectorized reader，减轻 executor OOM。"""
         self.spark.conf.set('spark.sql.parquet.columnarReaderBatchSize', '8')
         self.spark.conf.set('spark.sql.parquet.enableVectorizedReader', 'false')
         log.logger.info(
             'Parquet 读召回结果: columnarReaderBatchSize=8, enableVectorizedReader=false '
             '(缓解大 post_list 向量化 reader 连续内存申请失败 / OOM)'
         )
-        _common = self._read_config(read_common=True)
-        self.doris_cfg = doris_read_props(_common)
+
+    def _restart_spark_session(self):
+        """释放训练阶段 Spark 堆与缓存，重建 Session（Hive、Doris helper 同步重建）。"""
+        log.logger.info('停止当前 SparkSession 以释放 JVM 堆，随后重建 Session…')
+        try:
+            self.spark.stop()
+        finally:
+            gc.collect()
+        self.spark = _init_spark()
+        self._configure_spark_parquet_for_recall_read()
         self.helper = DorisHelper(self.spark, self.doris_cfg)
-        self.db = self.doris_cfg['database']
 
     @staticmethod
     def _read_config(iteration=None, read_common=False):
@@ -791,6 +808,7 @@ class DwellRecallWorkflowSplitAls(object):
         recall_metrics = {}
         recall_summaries = {}
         recall_result_paths = []
+        pending_evals = []
 
         for route_key, recall_type, route_val in routes:
             als_t = _cfg_get(route_val, 'als')
@@ -867,7 +885,62 @@ class DwellRecallWorkflowSplitAls(object):
                 )
                 log.logger.info(f'[{route_key}] icf recall done: {save_path}')
 
-            # route 列与 Doris recall_partition（name）一致，供 gen_alarm 与「生效用户数」按路对齐
+            pending_evals.append(
+                {
+                    'route_key': route_key,
+                    'save_path': save_path,
+                    'part_name': str(part_name),
+                    'limit_v': int(limit_v),
+                }
+            )
+
+        if not pending_evals:
+            log.logger.warning('未产生任何待评估的召回路径（请检查 route 与各字段配置）')
+            self.df_raw_for_label = None
+            return
+
+        restart_eval = os.environ.get('DWELL_SPLIT_RESTART_BEFORE_EVALUATE', '1').strip().lower() not in (
+            '0',
+            'false',
+            'no',
+            'off',
+        )
+        if restart_eval:
+            dt_safe = str(self.dt).replace('-', '_')
+            ckpt_root = osp.join(PathConfig.TMP_DIR, 'dwell_split_eval_ckpt', self.iteration, dt_safe)
+            label_ckpt = osp.join(ckpt_root, 'label_df')
+            raw_ckpt = osp.join(ckpt_root, 'df_raw_for_label')
+            log.logger.info(
+                f'evaluate 前 checkpoint 落盘并重启 SparkSession，目录: {ckpt_root} '
+                f'（关闭: DWELL_SPLIT_RESTART_BEFORE_EVALUATE=0）'
+            )
+            os.makedirs(ckpt_root, exist_ok=True)
+            label_df.write.mode('overwrite').parquet(label_ckpt)
+            self.df_raw_for_label.write.mode('overwrite').parquet(raw_ckpt)
+            self._restart_spark_session()
+            label_df = self.spark.read.parquet(label_ckpt)
+            self.df_raw_for_label = self.spark.read.parquet(raw_ckpt)
+            eval_cfg = self.cfg.evaluate
+            label_days = int(eval_cfg.label_days)
+            start = date_util.date_minus(self.dt, label_days, fmt='%Y-%m-%d')
+            end = date_util.date_minus(self.dt, 1, fmt='%Y-%m-%d')
+            sample_items_df = (
+                self.df_raw_for_label
+                .where(
+                    (F.col('sample_dt') >= F.lit(start)) &
+                    (F.col('sample_dt') <= F.lit(end))
+                )
+                .select(item_col)
+                .where(F.col(item_col).isNotNull())
+                .distinct()
+            )
+            sample_item_cnt = sample_items_df.count()
+
+        for pe in pending_evals:
+            route_key = pe['route_key']
+            save_path = pe['save_path']
+            part_name = pe['part_name']
+            limit_v = pe['limit_v']
             metric_path, summary_df = self.evaluate(
                 save_path,
                 route_name=str(part_name),
@@ -878,16 +951,10 @@ class DwellRecallWorkflowSplitAls(object):
             )
             recall_metrics[route_key] = metric_path
             recall_summaries[route_key] = summary_df
-            # 离线指标基于完整召回；落盘 / Doris 前剔除 label 内已观看物品再按 limit 截断
             overwrite_recall_parquet_exclude_labels_then_truncate(
                 self.spark, save_path, label_df, user_col, int(limit_v)
             )
             recall_result_paths.append(save_path)
-
-        if not recall_metrics:
-            log.logger.warning('未产生任何召回评估结果（请检查 route 与各字段配置）')
-            self.df_raw_for_label = None
-            return
 
         # 最终总结：对每个启用的 route 子键打印一份评估结果
         log.logger.info('========== Final Evaluate Summary ==========')
