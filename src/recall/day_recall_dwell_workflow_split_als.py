@@ -269,6 +269,15 @@ class DwellRecallWorkflowSplitAls(object):
         self.dt = dt
         self.cfg = self._read_config(iteration)
         self.spark = _init_spark()
+        # 召回 parquet 的 post_list 为 gzip+base64 大字段。向量化读 Parquet 会为整批 binary 申请连续堆内存，
+        # 易出现「Cannot reserve additional contiguous bytes… requested ~8e7」与 Java heap OOM，Python 侧表现为 EOFError。
+        # Spark 官方 workaround：减小 columnarReaderBatchSize，或关闭 enableVectorizedReader。
+        self.spark.conf.set('spark.sql.parquet.columnarReaderBatchSize', '8')
+        self.spark.conf.set('spark.sql.parquet.enableVectorizedReader', 'false')
+        log.logger.info(
+            'Parquet 读召回结果: columnarReaderBatchSize=8, enableVectorizedReader=false '
+            '(缓解大 post_list 向量化 reader 连续内存申请失败 / OOM)'
+        )
         _common = self._read_config(read_common=True)
         self.doris_cfg = doris_read_props(_common)
         self.helper = DorisHelper(self.spark, self.doris_cfg)
@@ -402,7 +411,7 @@ class DwellRecallWorkflowSplitAls(object):
 
         if label_df is None:
             label_df = self._build_label_df(self.df_sampled_for_label)
-        recall_df = self.spark.read.parquet(recall_path)
+        recall_df = self.spark.read.parquet(recall_path).select(user_col, 'post_list')
 
         @F.udf(returnType='array<string>')
         def get_array(c):
