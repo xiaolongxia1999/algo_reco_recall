@@ -37,7 +37,7 @@ def doris_write_props(common_cfg):
     """Stream load / 写中间表等；需 doris_write 账号权限。"""
     if common_cfg is None:
         raise ValueError('common_cfg is None')
-    legacy = _section_to_mapping(getattr(common_cfg, 'doris', None))
+    legacy = _section_to_mapping(getattr(common_cfg, 'doris_read', None))
     w = _section_to_mapping(getattr(common_cfg, 'doris_write', None))
     if not w and legacy:
         return legacy
