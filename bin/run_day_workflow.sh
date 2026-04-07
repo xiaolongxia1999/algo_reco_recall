@@ -8,14 +8,38 @@ git checkout dev-muslim
 
 
 iteration=$1
-# 第二个参数为 dt，可选；未传则使用当天日期（YYYY-MM-DD）
-dt=${2:-$(date +"%Y-%m-%d")}
+# 第二个参数可为 dt（YYYY-MM-DD）或 restore；第三个参数可为 restore（与 dt 联用）
+# 示例: run_day_workflow.sh <iter>
+#       run_day_workflow.sh <iter> <dt>
+#       run_day_workflow.sh <iter> restore
+#       run_day_workflow.sh <iter> <dt> restore
+if [[ "${2:-}" == "restore" ]] || [[ "${2:-}" == "--restore" ]]; then
+  dt=$(date +"%Y-%m-%d")
+  restore_args=(--restore)
+elif [[ -n "${2:-}" ]]; then
+  dt=$2
+  if [[ "${3:-}" == "restore" ]] || [[ "${3:-}" == "--restore" ]]; then
+    restore_args=(--restore)
+  else
+    restore_args=()
+  fi
+else
+  dt=$(date +"%Y-%m-%d")
+  restore_args=()
+fi
+
+if [[ ${#restore_args[@]} -gt 0 ]]; then
+  restore_display=on
+else
+  restore_display=off
+fi
 
 echo """
   current_time: $(date)
   run task arguments:
     iteration is [${iteration}]
     dt is [${dt}]
+    restore is [${restore_display}]
 """
 
 # 跑模型
@@ -24,6 +48,7 @@ PYTHONPATH=$ROOT_DIR:$ROOT_DIR/src nohup $PYSPARK_PYTHON \
 src/recall/day_recall_workflow.py \
 --iteration ${iteration} \
 --dt ${dt} \
+"${restore_args[@]}" \
 >> $ROOT_DIR/log/daily/train_${dt}.log
 
 ## crontab -e
