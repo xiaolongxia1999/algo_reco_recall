@@ -40,9 +40,10 @@ train.yaml 示例::
 
     python -m recall.day_recall_dwell_workflow_split_als --iteration recall_dwell_als_split --dt 2025-03-01
 
-evaluate 前默认将 ``label_df``、``df_raw_for_label`` 落盘到 ``tmp/dwell_split_eval_ckpt/`` 并 ``stop()`` 后重建
-SparkSession，以释放 ALS/ANN 等阶段的 JVM 堆占用，再读回数据做评估与后续合并写 Doris。
-关闭该行为：环境变量 ``DWELL_SPLIT_RESTART_BEFORE_EVALUATE=0``。
+默认流程：各路召回剔除 label 并截断后，先合并写 Parquet 与 Doris（``load_and_save``），再将 ``label_df``、
+``df_raw_for_label`` 落盘到 ``tmp/dwell_split_eval_ckpt/`` 并 ``stop()`` 重建 SparkSession，最后读回做离线评估
+（评估读的是已与 Doris 一致的 parquet，指标语义与「完整召回」不同，见 ``recall_postprocess`` 模块说明）。
+关闭重启：环境变量 ``DWELL_SPLIT_RESTART_BEFORE_EVALUATE=0``。
 """
 import argparse
 import gc
@@ -807,7 +808,6 @@ class DwellRecallWorkflowSplitAls(object):
 
         recall_metrics = {}
         recall_summaries = {}
-        recall_result_paths = []
         pending_evals = []
 
         for route_key, recall_type, route_val in routes:
@@ -899,6 +899,31 @@ class DwellRecallWorkflowSplitAls(object):
             self.df_raw_for_label = None
             return
 
+        recall_result_paths = [pe['save_path'] for pe in pending_evals]
+        # 与 Doris/线上一致：先按 label 剔除已访问物品并截断，再合并入库；耗时评估置后
+        for pe in pending_evals:
+            overwrite_recall_parquet_exclude_labels_then_truncate(
+                self.spark, pe['save_path'], label_df, user_col, int(pe['limit_v'])
+            )
+
+        save_cfg = self.cfg.get('save')
+        doris_stream_load_done = False
+        if save_cfg and save_cfg.get('middle_target_table') and recall_result_paths:
+            output_cols = list(save_cfg.output_cols)
+            merged_path = osp.join(
+                PathConfig.DATA_DIR, 'result', 'dwell_split_merged', self.iteration, 'merged'
+            )
+            log.logger.info('start merge recall routes for Doris...')
+            merge_recall_routes(recall_result_paths, output_cols, self.spark, merged_path)
+            log_merged_recall_partition_user_stats(self.spark, merged_path, user_col)
+            log.logger.info('merge recall routes done!')
+            log.logger.info('start write Doris (stream load)...')
+            load_and_save(self.iteration, self.dt, self.spark, merged_path)
+            doris_stream_load_done = True
+            log.logger.info('write Doris done!')
+        elif recall_result_paths and not (save_cfg and save_cfg.get('middle_target_table')):
+            log.logger.warning('已产生召回结果但未配置 cfg.save.middle_target_table，跳过合并与 Doris 写入')
+
         restart_eval = os.environ.get('DWELL_SPLIT_RESTART_BEFORE_EVALUATE', '1').strip().lower() not in (
             '0',
             'false',
@@ -911,7 +936,7 @@ class DwellRecallWorkflowSplitAls(object):
             label_ckpt = osp.join(ckpt_root, 'label_df')
             raw_ckpt = osp.join(ckpt_root, 'df_raw_for_label')
             log.logger.info(
-                f'evaluate 前 checkpoint 落盘并重启 SparkSession，目录: {ckpt_root} '
+                f'Doris 写入后、evaluate 前 checkpoint 落盘并重启 SparkSession，目录: {ckpt_root} '
                 f'（关闭: DWELL_SPLIT_RESTART_BEFORE_EVALUATE=0）'
             )
             os.makedirs(ckpt_root, exist_ok=True)
@@ -936,6 +961,9 @@ class DwellRecallWorkflowSplitAls(object):
             )
             sample_item_cnt = sample_items_df.count()
 
+        log.logger.info(
+            '开始离线评估（基于已剔除 label 的召回 parquet，与入库结果一致；完整召回指标见 recall_postprocess 说明）'
+        )
         for pe in pending_evals:
             route_key = pe['route_key']
             save_path = pe['save_path']
@@ -951,10 +979,6 @@ class DwellRecallWorkflowSplitAls(object):
             )
             recall_metrics[route_key] = metric_path
             recall_summaries[route_key] = summary_df
-            overwrite_recall_parquet_exclude_labels_then_truncate(
-                self.spark, save_path, label_df, user_col, int(limit_v)
-            )
-            recall_result_paths.append(save_path)
 
         # 最终总结：对每个启用的 route 子键打印一份评估结果
         log.logger.info('========== Final Evaluate Summary ==========')
@@ -962,24 +986,6 @@ class DwellRecallWorkflowSplitAls(object):
             log.logger.info(f'---- route: {route_name} ----')
             log.logger.info(f'metric file: {recall_metrics.get(route_name)}')
             log.logger.info(recall_summaries[route_name])
-
-        save_cfg = self.cfg.get('save')
-        doris_stream_load_done = False
-        if save_cfg and save_cfg.get('middle_target_table') and recall_result_paths:
-            output_cols = list(save_cfg.output_cols)
-            merged_path = osp.join(
-                PathConfig.DATA_DIR, 'result', 'dwell_split_merged', self.iteration, 'merged'
-            )
-            log.logger.info('start merge recall routes for Doris...')
-            merge_recall_routes(recall_result_paths, output_cols, self.spark, merged_path)
-            log_merged_recall_partition_user_stats(self.spark, merged_path, user_col)
-            log.logger.info('merge recall routes done!')
-            log.logger.info('start write Doris (stream load)...')
-            load_and_save(self.iteration, self.dt, self.spark, merged_path)
-            doris_stream_load_done = True
-            log.logger.info('write Doris done!')
-        elif recall_result_paths and not (save_cfg and save_cfg.get('middle_target_table')):
-            log.logger.warning('已产生召回结果但未配置 cfg.save.middle_target_table，跳过合并与 Doris 写入')
 
         combined_path = None
         if recall_summaries:

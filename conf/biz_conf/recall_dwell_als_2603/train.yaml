@@ -25,12 +25,12 @@ route:
     name: "dwell_ucf"
     ann_search:
       top_n: 10
-    limit: 100  # 最近n条点击过的item
+    limit: 200  # 最近n条点击过的item
   icf:
     name: "dwell_icf"
     ann_search:
       top_n: 50
-    limit: 100
+    limit: 200
     recent_n: 50
 
 evaluate:
