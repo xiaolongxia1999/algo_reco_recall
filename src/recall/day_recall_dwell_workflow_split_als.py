@@ -65,6 +65,7 @@ import gc
 import json
 import os
 import os.path as osp
+import time
 
 import pandas as pd
 from pyspark.sql import functions as F
@@ -719,6 +720,7 @@ class DwellRecallWorkflowSplitAls(object):
 
     @timing
     def run(self):
+        workflow_t0 = time.perf_counter()
         user_col = self.cfg.data.input_cols.user_col
         item_col = self.cfg.data.input_cols.item_col
         rating_col = 'rating'
@@ -1005,6 +1007,10 @@ class DwellRecallWorkflowSplitAls(object):
             log.logger.info('merge recall routes done!')
             log.logger.info('start write Doris (stream load)...')
             save_result = load_and_save(self.iteration, self.dt, self.spark, merged_path)
+            _elapsed_to_save = time.perf_counter() - workflow_t0
+            log.logger.info(
+                f'任务开始至 load_and_save 完成耗时: {_elapsed_to_save:.2f}s（约 {_elapsed_to_save / 60.0:.2f}min）'
+            )
             if save_result is not None:
                 gen_doris_stream_load_preflight_alarm(
                     self.iteration,
@@ -1013,6 +1019,7 @@ class DwellRecallWorkflowSplitAls(object):
                     row_cnt=save_result.get('rows'),
                     target_table=save_result.get('table', ''),
                     err_msg=save_result.get('error'),
+                    elapsed_minutes=_elapsed_to_save / 60.0,
                 )
             if save_result is not None and not save_result['ok']:
                 raise RuntimeError(save_result.get('error') or 'Doris stream load 失败')

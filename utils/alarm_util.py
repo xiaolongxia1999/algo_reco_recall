@@ -127,10 +127,13 @@ def gen_doris_stream_load_preflight_alarm(
     row_cnt=None,
     target_table='',
     err_msg=None,
+    elapsed_minutes=None,
 ):
     """
     Doris stream load 完成后、离线评估开始前的即时钉钉。
     Markdown 表格风格与 ``gen_alarm``（召回率 / 平均召回物品数表）一致。
+
+    :param elapsed_minutes: 任务开始至 load_and_save 完成耗时（分钟）；未传则表格显示为 ``-``。
     """
     robot = DingTalkRobot()
     dt_s = datetime.datetime.now().strftime('%Y%m%d')
@@ -148,8 +151,15 @@ def gen_doris_stream_load_preflight_alarm(
     rows_txt = '-' if row_cnt is None else str(int(row_cnt))
     tbl = str(target_table or '-')
     note = '-' if ok else _md_escape_cell((err_msg or '')[:800] or '未知错误')
-    md_headers = ['序号', '阶段', '目标表', '状态', '入库条数', '备注']
-    md_rows = [['1', 'Doris Stream Load', tbl, status, rows_txt, note]]
+    if elapsed_minutes is None:
+        elapsed_txt = '-'
+    else:
+        try:
+            elapsed_txt = f'{float(elapsed_minutes):.2f}'
+        except (TypeError, ValueError):
+            elapsed_txt = '-'
+    md_headers = ['序号', '阶段', '目标表', '状态', '入库条数', '耗时(min)', '备注']
+    md_rows = [['1', 'Doris Stream Load', tbl, status, rows_txt, elapsed_txt, note]]
     table_md = markdown_table_left_aligned(md_headers, md_rows)
     parts.extend(['', table_md])
     msg = '\n'.join(parts)
