@@ -1,0 +1,57 @@
+# 配合 recall.day_recall_dwell_workflow_split_als：每路 route 子键下自带 als
+data:
+  sql_file: dwd_muslim_user_item_dwell_from_buried
+  sample_days: 1
+  min_item_dwell_seconds: 5
+  input_cols:
+    user_col: "user_id"
+    item_col: "item_id"
+    dwell_col: "total_dwell_s"
+
+route:
+  dwell_ucf:
+    type: ucf
+    name: "dwell_ucf_hybrid"
+    exclude_behavior_history_from_output: true
+    ann_search:
+      top_n: 10
+    limit: 100
+    als:
+      rank: 2
+      max_iter: 1
+      reg_param: 1.0
+      test_ratio: 0.0
+      cold_start_strategy: "drop"
+      matrix: {}
+  dwell_icf:
+    type: icf
+    name: "dwell_icf_hybrid"
+    exclude_behavior_history_from_output: true
+    ann_search:
+      top_n: 10
+    limit: 100
+    recent_n: 10
+    als:
+      rank: 2
+      max_iter: 1
+      reg_param: 5.0
+      test_ratio: 0.0
+      cold_start_strategy: "drop"
+      matrix: {}
+
+evaluate:
+  label_days: 1
+  label_min_dwell_seconds: 5
+  top_ks: [5, 10, 20, 50, 100]
+
+# 多路合并后写入 Doris（与 recall_als_2507 的 save 语义一致；可按环境改表名）
+save:
+  table: ai_muslim.ai_muslim_algo_rec_recall_post_list
+  middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
+  output_cols:
+    - user_id
+    - post_list
+    - recall_partition
+    - create_time
+    - update_time
+  partition_col: 'dt'

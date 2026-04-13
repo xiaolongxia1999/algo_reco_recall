@@ -2,6 +2,10 @@
 """
 召回落盘后处理：按评估 label 剔除用户已观看（label_list）中的物品，再截断长度。
 离线指标应在覆盖前基于「完整召回」计算；本模块用于覆盖 parquet 供线上 / Doris。
+
+若结果中尚无 ``recalled`` 列，会在剔除前用当前 ``post_list`` 拷贝出一列 ``recalled``（与 ucf/icf
+刚算出的原始召回一致）；再对 ``post_list`` 做剔除与截断。``recalled`` 仅作评估侧中间列，**不要**写入
+``save.output_cols`` / Doris；合并入库只保留业务表所需列（如 ``post_list`` 等）。
 """
 import json
 import os.path as osp
@@ -63,9 +67,11 @@ def _filter_post_list_udf(output_limit: int):
 
 def spark_df_exclude_labels_then_truncate(df_recall, label_df, user_col: str, output_limit: int, post_list_col: str = 'post_list'):
     """
-    :param df_recall: 含 user_col、post_list 等列
+    :param df_recall: 含 user_col、post_list 等列；可无 ``recalled``（将用剔除前的 post_list 填充）
     :param label_df: user_col + label_list
     """
+    if 'recalled' not in df_recall.columns:
+        df_recall = df_recall.withColumn('recalled', F.col(post_list_col))
     joined = df_recall.join(
         label_df.select(user_col, 'label_list'),
         on=user_col,

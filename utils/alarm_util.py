@@ -120,6 +120,43 @@ def _config_name_line(iteration):
     return f'配置名：{s}' if s else ''
 
 
+def gen_doris_stream_load_preflight_alarm(
+    iteration,
+    dt,
+    ok,
+    row_cnt=None,
+    target_table='',
+    err_msg=None,
+):
+    """
+    Doris stream load 完成后、离线评估开始前的即时钉钉。
+    Markdown 表格风格与 ``gen_alarm``（召回率 / 平均召回物品数表）一致。
+    """
+    robot = DingTalkRobot()
+    dt_s = datetime.datetime.now().strftime('%Y%m%d')
+    cfg_line = _config_name_line(iteration)
+    head_line = '### 离线召回训练【Doris 入库】（评估前）'
+    date_line = f'通知日期：{dt_s}'
+    task_dt = f'任务 dt：{dt}' if dt is not None else ''
+    parts = [head_line, date_line]
+    if task_dt:
+        parts.append(task_dt)
+    if cfg_line:
+        parts.append(cfg_line)
+
+    status = '成功' if ok else '失败'
+    rows_txt = '-' if row_cnt is None else str(int(row_cnt))
+    tbl = str(target_table or '-')
+    note = '-' if ok else _md_escape_cell((err_msg or '')[:800] or '未知错误')
+    md_headers = ['序号', '阶段', '目标表', '状态', '入库条数', '备注']
+    md_rows = [['1', 'Doris Stream Load', tbl, status, rows_txt, note]]
+    table_md = markdown_table_left_aligned(md_headers, md_rows)
+    parts.extend(['', table_md])
+    msg = '\n'.join(parts)
+    robot.send_markdown(title='Doris 入库（评估前）', text=msg)
+    return msg
+
+
 def gen_alarm(metric_path, metrics=None, iteration=None):
     if metrics is None:
         metrics = []

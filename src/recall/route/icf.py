@@ -15,9 +15,28 @@ from pyspark.sql import functions as F
 from conf.system import PathConfig
 from utils.common_util import compress_to_gzip_base64
 
+from recall.route.ucf import _gzip_json_from_ordered_items
 
-def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, output_col, limit, ann_search_path, recall_partition='icf', recent_n=20,
-        similar_id_col='similar_ids', similar_score_col='similar_scores', internal_truncate=True):
+
+def icf(
+    df_behavior,
+    dt,
+    id_col,
+    behave_col,
+    rating_col,
+    time_col,
+    item_id_col,
+    output_col,
+    limit,
+    ann_search_path,
+    recall_partition='icf',
+    recent_n=20,
+    similar_id_col='similar_ids',
+    similar_score_col='similar_scores',
+    internal_truncate=True,
+    raw_recall_col=None,
+    exclude_behavior_history_from_output=False,
+):
 
     # dt = '2025-07-01'
     # id_col = 'user_id'
@@ -76,6 +95,17 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
     df_joined = (df_behavior_explode.join(df_similar, on=item_id_col, how='left')
                  .drop(df_similar[item_id_col]))
 
+    _strip_hist = bool(exclude_behavior_history_from_output)
+    _raw_name = (str(raw_recall_col).strip() if raw_recall_col else '') or ('recalled' if _strip_hist else '')
+
+    if _strip_hist:
+        # 去重输出时排除「完整」行为历史；ICF 打分仍仅用 recent_n 截断后的 df_behavior_latest
+        df_anchor = df_behavior.select(
+            F.col(id_col),
+            F.col(behave_col).alias('anchor_item_list'),
+        )
+        df_joined = df_joined.join(df_anchor, on=id_col, how='left')
+
     def calc_score(pdf):
         id_val = str(pdf.iloc[0][id_col])
         dic_score = defaultdict(lambda: [0.0, 0.0])
@@ -97,15 +127,31 @@ def icf(df_behavior, dt, id_col, behave_col, rating_col, time_col, item_id_col, 
             recall_score[item_id] = float(dic_score[item_id][0] / dic_score[item_id][1])
 
         ordered = sorted(recall_score.items(), key=lambda x: x[1], reverse=True)
+
+        if _strip_hist:
+            al = None
+            if 'anchor_item_list' in pdf.columns:
+                al = pdf.iloc[0]['anchor_item_list']
+            hist = {str(x) for x in (al or []) if x is not None}
+            raw_compressed = _gzip_json_from_ordered_items(ordered)
+            filtered = [(k, v) for k, v in ordered if str(k) not in hist]
+            out_ordered = filtered[: int(limit)]
+            out_compressed = _gzip_json_from_ordered_items(out_ordered)
+            row = {id_col: id_val, output_col: out_compressed, _raw_name: raw_compressed}
+            return pd.DataFrame([row])
+
         if internal_truncate:
             ordered = ordered[: int(limit)]
         trunc_map = [(k, round(v, 2)) for k, v in ordered]  # 保留2位小数,防止占存储过大
         json_str = json.dumps(dict(trunc_map))
         compressed = compress_to_gzip_base64(json_str)
-        pdf_res = pd.DataFrame([{id_col: id_val, output_col: compressed}])
+        row = {id_col: id_val, output_col: compressed}
+        if _raw_name:
+            row[_raw_name] = compressed
+        pdf_res = pd.DataFrame([row])
         return pdf_res
 
-    schema = f"{id_col} string,{output_col} string"
+    schema = f"{id_col} string,{output_col} string" + (f",{_raw_name} string" if _raw_name else '')
     df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)
 
     # 召回路、创建、修改时间

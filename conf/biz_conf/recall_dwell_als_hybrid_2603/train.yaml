@@ -12,6 +12,7 @@ route:
   dwell_ucf:
     type: ucf
     name: "dwell_ucf_hybrid"
+    exclude_behavior_history_from_output: true
     ann_search:
       top_n: 10
     limit: 100
@@ -25,6 +26,7 @@ route:
   dwell_icf:
     type: icf
     name: "dwell_icf_hybrid"
+    exclude_behavior_history_from_output: true
     ann_search:
       top_n: 10
     limit: 100

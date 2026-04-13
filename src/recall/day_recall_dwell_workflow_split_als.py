@@ -13,6 +13,7 @@ train.yaml 示例::
       my_ucf:
         type: ucf
         name: dwell_ucf
+        exclude_behavior_history_from_output: false  # true 时 ucf/icf 内去行为历史并写 recalled
         ann_search: { top_n: 10 }
         limit: 100
         als:
@@ -40,10 +41,24 @@ train.yaml 示例::
 
     python -m recall.day_recall_dwell_workflow_split_als --iteration recall_dwell_als_split --dt 2025-03-01
 
-默认流程：各路召回剔除 label 并截断后，先合并写 Parquet 与 Doris（``load_and_save``），再将 ``label_df``、
-``df_raw_for_label`` 落盘到 ``tmp/dwell_split_eval_ckpt/`` 并 ``stop()`` 重建 SparkSession，最后读回做离线评估
-（评估读的是已与 Doris 一致的 parquet，指标语义与「完整召回」不同，见 ``recall_postprocess`` 模块说明）。
+默认流程：各路召回剔除 label 并截断后，先合并写 Parquet 与 Doris（``load_and_save``，列由 ``save.output_cols``
+决定，不含中间列 ``recalled``），成功后即发钉钉「入库」通知（与评估完成后的 ``gen_alarm`` 独立）；再将
+``label_df``、``df_raw_for_label`` 落盘到 ``tmp/dwell_split_eval_ckpt/`` 并 ``stop()`` 重建 SparkSession，
+最后对**各路原始 recall parquet** 做离线评估（指标优先用 ``recalled``，与入库 ``post_list`` 语义分离）。
 关闭重启：环境变量 ``DWELL_SPLIT_RESTART_BEFORE_EVALUATE=0``。
+
+缓解 evaluate 阶段 ``ArrowPythonRunner`` / GC overhead OOM：已设置 ``spark.sql.execution.arrow.maxRecordsPerBatch``
+（默认 256，可用环境变量 ``DWELL_SPLIT_ARROW_MAX_RECORDS_PER_BATCH`` 覆盖）；仍不足时需调大 driver/executor 内存、
+或把 ``post_list`` 解析从 Python UDF 改为 JVM 侧实现。``load_and_save`` 入库条数以 Polars 写 CSV 前的行数为准，
+避免再对含大 ``post_list`` 的 Spark DataFrame 做一次 ``count()`` 全表扫描。
+
+各路可在 ``route.<子键>`` 下配置 ``exclude_behavior_history_from_output: true``（默认 ``false`` 兼容旧 iteration）：
+为真时由 ``ucf``/``icf`` 在列 ``raw_recall_col``（默认 ``recalled``）写入**未去行为历史**的完整排序召回，
+``post_list`` 则从该结果中去掉用户在训练行为里的物品（保持分数降序相对顺序）再按 ``limit`` 截断；为假时
+逻辑与旧版一致（可由后续 ``overwrite_recall_parquet_exclude_labels_then_truncate`` 再按 label 处理）。
+**合并 / ``load_and_save`` 仅写 ``save.output_cols``**，不要把 ``recalled`` 配进 yaml。离线 ``evaluate`` 优先用
+``recalled`` 算主指标，``平均召回物品数`` 等仍按 ``post_list``。可用 ``DWELL_SPLIT_EVAL_RECALL_REPARTITION``
+减轻评估阶段 Arrow/GC OOM。
 """
 import argparse
 import gc
@@ -69,7 +84,12 @@ from recall.route.ucf import ucf
 from recall.route.icf import icf
 from spark_util import _init_spark
 from utils import common_util, date_util
-from utils.alarm_util import AVG_RECALL_ITEM_COUNT_NAME, gen_alarm, USER_EFFECTIVE_METRIC_NAME
+from utils.alarm_util import (
+    AVG_RECALL_ITEM_COUNT_NAME,
+    gen_alarm,
+    gen_doris_stream_load_preflight_alarm,
+    USER_EFFECTIVE_METRIC_NAME,
+)
 from utils.common_util import decompress_from_gzip_base64
 from utils.doris_cfg_util import doris_read_props, doris_write_props
 from utils.spark_util import DorisHelper
@@ -88,6 +108,21 @@ def _cfg_get(d, key, default=None):
         return default
     if hasattr(d, 'get'):
         return d.get(key, default)
+    return default
+
+
+def _cfg_bool(d, key, default=False):
+    """解析 train.yaml 中的布尔（兼容 true/false 字符串）。"""
+    v = _cfg_get(d, key, default)
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    s = str(v).strip().lower()
+    if s in ('1', 'true', 'yes', 'y', 'on'):
+        return True
+    if s in ('0', 'false', 'no', 'n', 'off', ''):
+        return False
     return default
 
 
@@ -244,29 +279,42 @@ def merge_recall_routes(result_paths, cols, spark, merged_save_path):
 
 @timing
 def load_and_save(iteration, dt, spark, merged_parquet_path):
-    """合并结果写入 Doris（逻辑对齐 day_recall_workflow.load_and_save）。"""
+    """
+    合并结果写入 Doris（逻辑对齐 day_recall_workflow.load_and_save）。
+
+    Returns
+    -------
+    dict | None
+        未配置入库表时返回 None；否则返回
+        ``{'ok': bool, 'rows': int|None, 'table': str, 'error': str|None}``。
+    """
     cfg = DwellRecallWorkflowSplitAls._read_config(iteration)
     save_cfg = cfg.get('save')
     if not save_cfg or not save_cfg.get('middle_target_table'):
         log.logger.warning('cfg.save.middle_target_table 未配置，跳过 Doris 写入')
-        return
+        return None
     to = save_cfg.middle_target_table
     output_cols = list(save_cfg.output_cols)
     partition_col = save_cfg.partition_col
 
     merged1_path = osp.join(osp.dirname(merged_parquet_path), 'merged1')
-    df = spark.read.parquet(merged_parquet_path)
-    df.write.mode('overwrite').option('compression', 'zstd').parquet(merged1_path)
-    log.logger.info(f'save merge data at: {merged1_path}')
+    try:
+        df = spark.read.parquet(merged_parquet_path)
+        df.write.mode('overwrite').option('compression', 'zstd').parquet(merged1_path)
+        log.logger.info(f'save merge data at: {merged1_path}')
 
-    common_cfg = DwellRecallWorkflowSplitAls._read_config(read_common=True)
-    write_props = doris_write_props(common_cfg)
-    helper = DorisHelper(spark, write_props)
-    df = spark.read.parquet(merged1_path)
-    df = df.withColumn(partition_col, F.lit(dt))
-    df1 = df.select(output_cols + [partition_col])
-    helper.doris_write_stream_load(df1, dt, to)
-    log.logger.info(f'save table succeed! insert {df1.count()} rows')
+        common_cfg = DwellRecallWorkflowSplitAls._read_config(read_common=True)
+        write_props = doris_write_props(common_cfg)
+        helper = DorisHelper(spark, write_props)
+        df = spark.read.parquet(merged1_path)
+        df = df.withColumn(partition_col, F.lit(dt))
+        df1 = df.select(output_cols + [partition_col])
+        n = helper.doris_write_stream_load(df1, dt, to)
+        log.logger.info(f'save table succeed! insert {n} rows')
+        return {'ok': True, 'rows': int(n), 'table': str(to), 'error': None}
+    except Exception as e:
+        log.logger.exception(f'Doris stream load 失败: {e}')
+        return {'ok': False, 'rows': None, 'table': str(to), 'error': str(e)}
 
 
 class DwellRecallWorkflowSplitAls(object):
@@ -288,6 +336,17 @@ class DwellRecallWorkflowSplitAls(object):
         log.logger.info(
             'Parquet 读召回结果: columnarReaderBatchSize=8, enableVectorizedReader=false '
             '(缓解大 post_list 向量化 reader 连续内存申请失败 / OOM)'
+        )
+
+    def _configure_spark_before_evaluate(self):
+        """evaluate 中 Python UDF / toPandas 走 Arrow 时缩小批次，减轻 ArrowPythonRunner 与 GC overhead OOM。"""
+        batch = os.environ.get('DWELL_SPLIT_ARROW_MAX_RECORDS_PER_BATCH', '256').strip()
+        if not batch:
+            batch = '256'
+        self.spark.conf.set('spark.sql.execution.arrow.maxRecordsPerBatch', batch)
+        log.logger.info(
+            f'evaluate 前: spark.sql.execution.arrow.maxRecordsPerBatch={batch} '
+            f'(可用 DWELL_SPLIT_ARROW_MAX_RECORDS_PER_BATCH 覆盖)'
         )
 
     def _restart_spark_session(self):
@@ -429,7 +488,21 @@ class DwellRecallWorkflowSplitAls(object):
 
         if label_df is None:
             label_df = self._build_label_df(self.df_sampled_for_label)
-        recall_df = self.spark.read.parquet(recall_path).select(user_col, 'post_list')
+
+        rp = self.spark.read.parquet(recall_path)
+        has_recalled = 'recalled' in rp.columns
+        if has_recalled:
+            recall_df = rp.select(user_col, 'post_list', 'recalled')
+        else:
+            recall_df = rp.select(user_col, 'post_list')
+            log.logger.warning(
+                'evaluate: 召回 parquet 无中间列 recalled，指标中的 recall_list 退化为 post_list（与入库列一致）'
+            )
+
+        _ev_rp = os.environ.get('DWELL_SPLIT_EVAL_RECALL_REPARTITION', '').strip()
+        if _ev_rp.isdigit() and int(_ev_rp) > 0:
+            recall_df = recall_df.repartition(int(_ev_rp))
+            log.logger.info(f'evaluate: recall_df repartition({int(_ev_rp)}) 以缓解 Arrow/GC OOM')
 
         @F.udf(returnType='array<string>')
         def get_array(c):
@@ -441,8 +514,15 @@ class DwellRecallWorkflowSplitAls(object):
             except Exception:
                 return []
 
+        # post_list：与 Doris 一致（已去 label 并截断）；recalled：仅评估用（剔除 label 前）
+        recall_df = recall_df.withColumn('served_recall_list', get_array('post_list'))
+        if has_recalled:
+            recall_df = recall_df.withColumn('recall_list', get_array('recalled'))
+        else:
+            recall_df = recall_df.withColumn('recall_list', F.col('served_recall_list'))
+
         joined = label_df.join(
-            recall_df.withColumn('recall_list', get_array('post_list')).select(user_col, 'recall_list'),
+            recall_df.select(user_col, 'recall_list', 'served_recall_list'),
             on=user_col,
             how='left',
         )
@@ -580,7 +660,7 @@ class DwellRecallWorkflowSplitAls(object):
         try:
             _sz_udf = online_served_recall_list_size_udf(online_list_limit)
             _arc = (
-                joined.withColumn('_online_n', _sz_udf(F.col('recall_list'), F.col('label_list')))
+                joined.withColumn('_online_n', _sz_udf(F.col('served_recall_list'), F.col('label_list')))
                 .agg(F.avg(F.col('_online_n')).alias('_avg_rc'))
                 .collect()[0]
             )
@@ -829,6 +909,8 @@ class DwellRecallWorkflowSplitAls(object):
                 log.logger.error(f'route「{route_key}」limit 未配置，跳过')
                 continue
 
+            strip_bh = _cfg_bool(route_val, 'exclude_behavior_history_from_output', False)
+
             cache_tok = _safe_route_cache_token(route_key)
             df_ratings_path = osp.join(iter_ratings_root, cache_tok, 'data')
             df_ratings_tmp = self.build_rating_matrix(df_train, als_t)
@@ -864,6 +946,8 @@ class DwellRecallWorkflowSplitAls(object):
                     limit=int(limit_v), ann_search_path=u_similar_path,
                     recall_partition=part_name,
                     internal_truncate=False,
+                    raw_recall_col='recalled' if strip_bh else None,
+                    exclude_behavior_history_from_output=strip_bh,
                 )
                 log.logger.info(f'[{route_key}] ucf recall done: {save_path}')
             else:
@@ -882,6 +966,8 @@ class DwellRecallWorkflowSplitAls(object):
                     recall_partition=part_name,
                     recent_n=recent_n,
                     internal_truncate=False,
+                    raw_recall_col='recalled' if strip_bh else None,
+                    exclude_behavior_history_from_output=strip_bh,
                 )
                 log.logger.info(f'[{route_key}] icf recall done: {save_path}')
 
@@ -918,7 +1004,18 @@ class DwellRecallWorkflowSplitAls(object):
             log_merged_recall_partition_user_stats(self.spark, merged_path, user_col)
             log.logger.info('merge recall routes done!')
             log.logger.info('start write Doris (stream load)...')
-            load_and_save(self.iteration, self.dt, self.spark, merged_path)
+            save_result = load_and_save(self.iteration, self.dt, self.spark, merged_path)
+            if save_result is not None:
+                gen_doris_stream_load_preflight_alarm(
+                    self.iteration,
+                    self.dt,
+                    ok=save_result['ok'],
+                    row_cnt=save_result.get('rows'),
+                    target_table=save_result.get('table', ''),
+                    err_msg=save_result.get('error'),
+                )
+            if save_result is not None and not save_result['ok']:
+                raise RuntimeError(save_result.get('error') or 'Doris stream load 失败')
             doris_stream_load_done = True
             log.logger.info('write Doris done!')
         elif recall_result_paths and not (save_cfg and save_cfg.get('middle_target_table')):
@@ -961,8 +1058,9 @@ class DwellRecallWorkflowSplitAls(object):
             )
             sample_item_cnt = sample_items_df.count()
 
+        self._configure_spark_before_evaluate()
         log.logger.info(
-            '开始离线评估（基于已剔除 label 的召回 parquet，与入库结果一致；完整召回指标见 recall_postprocess 说明）'
+            '开始离线评估（主指标用各路 parquet 中间列 recalled=剔除 label 前；平均召回条数等线上口径用 post_list=入库列）'
         )
         for pe in pending_evals:
             route_key = pe['route_key']
@@ -975,7 +1073,7 @@ class DwellRecallWorkflowSplitAls(object):
                 label_df=label_df,
                 sample_items_df=sample_items_df,
                 sample_item_cnt=sample_item_cnt,
-                online_list_limit=int(limit_v),
+                online_list_limit=int(limit_v)
             )
             recall_metrics[route_key] = metric_path
             recall_summaries[route_key] = summary_df

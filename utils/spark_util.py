@@ -169,7 +169,8 @@ class DorisHelper:
                         # float_precision=6,  # 浮点数精度
                         # include_bom=False,  # 不要 BOM
                         )
-        print(f"plf save size: {pl_df.shape[0]}")
+        row_n = int(pl_df.shape[0])
+        print(f"plf save size: {row_n}")
 
         if not middle_tb:
             middle_tb = 'tmp_ai.ai_muslim_algo_rec_recall_post_list_v1'
@@ -179,6 +180,7 @@ class DorisHelper:
             os.remove(save_path)
         if os.path.exists(temp_parquet_dir):
             shutil.rmtree(temp_parquet_dir)
+        return row_n
 
     def doris_jdbc_write(self, df, save_table, delete_sql=None, use_port=True, partition_num=200, batchsize=5000, format='doris'):
         """
