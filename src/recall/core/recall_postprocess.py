@@ -89,16 +89,24 @@ def overwrite_recall_parquet_exclude_labels_then_truncate(
     user_col: str,
     output_limit: int,
     post_list_col: str = 'post_list',
+    write_partitions: Optional[int] = None,
 ):
     """
     读取 recall_path，剔除 label 后截断，覆盖写回原路径。
 
     先写入同级临时目录再 ``shutil.move`` 替换，避免对同一路径 ``overwrite`` 删掉
     ``part-*`` 时，其它尚未结束的 Spark 任务仍引用旧文件列表导致 FileNotFoundException。
+
+    :param write_partitions: 写入前 ``repartition`` 分区数，>0 时生效；用于大 ``post_list``/``recalled``
+        列写 Parquet 时降低单 task JVM 堆占用（缓解 ``Java heap space``）。
     """
     recall_path = osp.abspath(recall_path)
     recall_df = spark.read.parquet(recall_path)
     out = spark_df_exclude_labels_then_truncate(recall_df, label_df, user_col, output_limit, post_list_col)
+    if write_partitions is not None and int(write_partitions) > 0:
+        n = int(write_partitions)
+        log.logger.info(f'recall overwrite: repartition({n}) before parquet write')
+        out = out.repartition(n)
     tmp_path = f'{recall_path}_tmp_replace_{uuid.uuid4().hex[:12]}'
     try:
         out.write.mode('overwrite').option('compression', 'zstd').parquet(tmp_path)

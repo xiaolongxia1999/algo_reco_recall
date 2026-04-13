@@ -61,6 +61,7 @@ def ucf(
     internal_truncate=True,
     raw_recall_col=None,
     exclude_behavior_history_from_output=False,
+    write_partitions=None,
 ):
     # dt = '2025-07-01'
     # id_col = 'user_id'
@@ -150,6 +151,8 @@ def ucf(
         df_res = df_res.withColumn(c, F.date_format(F.current_timestamp(), "yyyy-MM-dd HH:mm:ss"))
 
     save_path = os.path.join(PathConfig.DATA_DIR, 'result', 'ucf', recall_partition)
+    if write_partitions is not None and int(write_partitions) > 0:
+        df_res = df_res.repartition(int(write_partitions))
     df_res.write.mode('overwrite').parquet(save_path)
     print(f"ucf result saved: [{save_path}]")
     return save_path

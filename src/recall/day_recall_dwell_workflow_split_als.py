@@ -59,6 +59,9 @@ train.yaml 示例::
 **合并 / ``load_and_save`` 仅写 ``save.output_cols``**，不要把 ``recalled`` 配进 yaml。离线 ``evaluate`` 优先用
 ``recalled`` 算主指标，``平均召回物品数`` 等仍按 ``post_list``。可用 ``DWELL_SPLIT_EVAL_RECALL_REPARTITION``
 减轻评估阶段 Arrow/GC OOM。
+
+写 Parquet 若仍 ``Java heap space``：可调 ``DWELL_SPLIT_RECALL_WRITE_PARTITIONS``（默认 512，<=0 关闭
+repartition）、``DWELL_SPLIT_PARQUET_BLOCK_MB``（默认 32，Parquet block 大小 MB），并适当增大 executor 内存。
 """
 import argparse
 import gc
@@ -262,7 +265,7 @@ def log_merged_recall_partition_user_stats(spark, merged_path, user_col):
     )
 
 
-def merge_recall_routes(result_paths, cols, spark, merged_save_path):
+def merge_recall_routes(result_paths, cols, spark, merged_save_path, write_partitions=None):
     """多路召回 parquet union 后写入 merged_save_path（与 day_recall_workflow.merge_recall_routes 一致，可指定输出目录）。"""
     df_recall_list = []
     for path in result_paths:
@@ -273,6 +276,10 @@ def merge_recall_routes(result_paths, cols, spark, merged_save_path):
     df_recall = df_recall_list[0]
     for df in df_recall_list[1:]:
         df_recall = df_recall.union(df)
+    if write_partitions is not None and int(write_partitions) > 0:
+        n = int(write_partitions)
+        log.logger.info(f'merge_recall_routes: repartition({n}) before parquet write')
+        df_recall = df_recall.repartition(n)
     os.makedirs(osp.dirname(merged_save_path), exist_ok=True)
     df_recall.write.mode('overwrite').parquet(merged_save_path)
     return merged_save_path
@@ -301,6 +308,10 @@ def load_and_save(iteration, dt, spark, merged_parquet_path):
     merged1_path = osp.join(osp.dirname(merged_parquet_path), 'merged1')
     try:
         df = spark.read.parquet(merged_parquet_path)
+        wp = DwellRecallWorkflowSplitAls.recall_parquet_write_partitions()
+        if wp is not None and wp > 0:
+            log.logger.info(f'load_and_save: repartition({wp}) before merged1 parquet write')
+            df = df.repartition(wp)
         df.write.mode('overwrite').option('compression', 'zstd').parquet(merged1_path)
         log.logger.info(f'save merge data at: {merged1_path}')
 
@@ -325,6 +336,7 @@ class DwellRecallWorkflowSplitAls(object):
         self.cfg = self._read_config(iteration)
         self.spark = _init_spark()
         self._configure_spark_parquet_for_recall_read()
+        self._configure_spark_parquet_heavy_string_write()
         _common = self._read_config(read_common=True)
         self.doris_cfg = doris_read_props(_common)
         self.helper = DorisHelper(self.spark, self.doris_cfg)
@@ -338,6 +350,39 @@ class DwellRecallWorkflowSplitAls(object):
             'Parquet 读召回结果: columnarReaderBatchSize=8, enableVectorizedReader=false '
             '(缓解大 post_list 向量化 reader 连续内存申请失败 / OOM)'
         )
+
+    def _configure_spark_parquet_heavy_string_write(self):
+        """
+        写含超大字符串列的 Parquet 时降低单块大小，减轻 ColumnChunkPageWriter / ByteArrayOutputStream 的 JVM heap OOM。
+        块大小可用环境变量 DWELL_SPLIT_PARQUET_BLOCK_MB 覆盖（默认 32，单位 MB，建议 16~64）。
+        """
+        raw = os.environ.get('DWELL_SPLIT_PARQUET_BLOCK_MB', '32').strip()
+        try:
+            mb = int(raw)
+        except ValueError:
+            mb = 32
+        mb = max(8, min(mb, 256))
+        blk = str(mb * 1024 * 1024)
+        self.spark.conf.set('spark.hadoop.parquet.block.size', blk)
+        log.logger.info(
+            f'Parquet 写大列: spark.hadoop.parquet.block.size={blk} ({mb}MB), '
+            f'可用 DWELL_SPLIT_PARQUET_BLOCK_MB 覆盖'
+        )
+
+    @staticmethod
+    def recall_parquet_write_partitions():
+        """
+        召回相关 Parquet 写盘前的 repartition 分区数；默认 512，<=0 表示不 repartition。
+        环境变量 DWELL_SPLIT_RECALL_WRITE_PARTITIONS 可覆盖（缓解写 Parquet 时 Java heap space）。
+        """
+        v = os.environ.get('DWELL_SPLIT_RECALL_WRITE_PARTITIONS', '512').strip()
+        try:
+            n = int(v)
+        except ValueError:
+            n = 512
+        if n <= 0:
+            return None
+        return n
 
     def _configure_spark_before_evaluate(self):
         """evaluate 中 Python UDF / toPandas 走 Arrow 时缩小批次，减轻 ArrowPythonRunner 与 GC overhead OOM。"""
@@ -359,6 +404,7 @@ class DwellRecallWorkflowSplitAls(object):
             gc.collect()
         self.spark = _init_spark()
         self._configure_spark_parquet_for_recall_read()
+        self._configure_spark_parquet_heavy_string_write()
         self.helper = DorisHelper(self.spark, self.doris_cfg)
 
     @staticmethod
@@ -891,6 +937,7 @@ class DwellRecallWorkflowSplitAls(object):
         recall_metrics = {}
         recall_summaries = {}
         pending_evals = []
+        parq_wp = self.recall_parquet_write_partitions()
 
         for route_key, recall_type, route_val in routes:
             als_t = _cfg_get(route_val, 'als')
@@ -950,6 +997,7 @@ class DwellRecallWorkflowSplitAls(object):
                     internal_truncate=False,
                     raw_recall_col='recalled' if strip_bh else None,
                     exclude_behavior_history_from_output=strip_bh,
+                    write_partitions=parq_wp,
                 )
                 log.logger.info(f'[{route_key}] ucf recall done: {save_path}')
             else:
@@ -970,6 +1018,7 @@ class DwellRecallWorkflowSplitAls(object):
                     internal_truncate=False,
                     raw_recall_col='recalled' if strip_bh else None,
                     exclude_behavior_history_from_output=strip_bh,
+                    write_partitions=parq_wp,
                 )
                 log.logger.info(f'[{route_key}] icf recall done: {save_path}')
 
@@ -991,7 +1040,12 @@ class DwellRecallWorkflowSplitAls(object):
         # 与 Doris/线上一致：先按 label 剔除已访问物品并截断，再合并入库；耗时评估置后
         for pe in pending_evals:
             overwrite_recall_parquet_exclude_labels_then_truncate(
-                self.spark, pe['save_path'], label_df, user_col, int(pe['limit_v'])
+                self.spark,
+                pe['save_path'],
+                label_df,
+                user_col,
+                int(pe['limit_v']),
+                write_partitions=parq_wp,
             )
 
         save_cfg = self.cfg.get('save')
@@ -1002,7 +1056,9 @@ class DwellRecallWorkflowSplitAls(object):
                 PathConfig.DATA_DIR, 'result', 'dwell_split_merged', self.iteration, 'merged'
             )
             log.logger.info('start merge recall routes for Doris...')
-            merge_recall_routes(recall_result_paths, output_cols, self.spark, merged_path)
+            merge_recall_routes(
+                recall_result_paths, output_cols, self.spark, merged_path, write_partitions=parq_wp
+            )
             log_merged_recall_partition_user_stats(self.spark, merged_path, user_col)
             log.logger.info('merge recall routes done!')
             log.logger.info('start write Doris (stream load)...')
