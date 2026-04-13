@@ -15,7 +15,7 @@ from pyspark.sql import functions as F
 from conf.system import PathConfig
 from utils.common_util import compress_to_gzip_base64
 
-from recall.route.ucf import _gzip_json_from_ordered_items
+from recall.route.ucf import _anchor_behavior_id_set, _gzip_json_from_ordered_items
 
 
 def icf(
@@ -132,7 +132,7 @@ def icf(
             al = None
             if 'anchor_item_list' in pdf.columns:
                 al = pdf.iloc[0]['anchor_item_list']
-            hist = {str(x) for x in (al or []) if x is not None}
+            hist = _anchor_behavior_id_set(al)
             raw_compressed = _gzip_json_from_ordered_items(ordered)
             filtered = [(k, v) for k, v in ordered if str(k) not in hist]
             out_ordered = filtered[: int(limit)]

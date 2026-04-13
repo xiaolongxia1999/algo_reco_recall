@@ -22,6 +22,28 @@ def _gzip_json_from_ordered_items(ordered_items):
     return compress_to_gzip_base64(json.dumps(d, ensure_ascii=False))
 
 
+def _anchor_behavior_id_set(al):
+    """
+    将 anchor 行为 item 列转为 str 集合；兼容 list / tuple / numpy.ndarray / None。
+    applyInPandas 里 ``anchor_item_list`` 常为 ndarray，**不可**写 ``(al or [])``（会触发真值歧义）。
+    """
+    if al is None:
+        return set()
+    try:
+        seq = al.tolist() if hasattr(al, 'tolist') else list(al)
+    except Exception:
+        return set()
+    out = set()
+    for x in seq:
+        if x is None:
+            continue
+        try:
+            out.add(str(x))
+        except Exception:
+            continue
+    return out
+
+
 def ucf(
     df_behavior,
     dt,
@@ -98,7 +120,7 @@ def ucf(
             al = None
             if 'anchor_item_list' in pdf.columns:
                 al = pdf.iloc[0]['anchor_item_list']
-            hist = {str(x) for x in (al or []) if x is not None}
+            hist = _anchor_behavior_id_set(al)
             raw_compressed = _gzip_json_from_ordered_items(ordered)
             filtered = [(k, v) for k, v in ordered if str(k) not in hist]
             out_ordered = filtered[: int(limit)]
