@@ -1,7 +1,7 @@
 # 配合 recall.day_recall_dwell_workflow_split_als：每路 route 子键下自带 als
 data:
   sql_file: dwd_muslim_user_item_dwell_from_buried
-  sample_days: 7
+  sample_days: 5
   min_item_dwell_seconds: 5
   input_cols:
     user_col: "user_id"
@@ -40,7 +40,7 @@ route:
       matrix: {}
 
 evaluate:
-  label_days: 7
+  label_days: 5
   label_min_dwell_seconds: 5
   top_ks: [5, 10, 20, 50, 100]
 
