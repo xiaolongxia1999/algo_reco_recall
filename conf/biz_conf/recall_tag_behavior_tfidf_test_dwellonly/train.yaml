@@ -21,6 +21,9 @@ score:
   # 时间衰减：牛顿冷却（半衰期 15 天）
   half_life_days: 15
 
+  multiply_tfidf: true
+  multiply_time_decay: true
+
   # D 方案：每个 tag 只取 topK 帖子作为候选（默认 3）
   tag_post_top_k: 3
 
@@ -40,7 +43,7 @@ save:
   out_dir: data/middle/tag_recall
   recall_partition: tag
   # 召回结果每用户取 topN（用于帖子召回）
-  top_n: 200
+  top_n: 100
   # 评估完成后 stream load 到 Doris 中间表（与 day_recall_dwell_workflow_split_als 一致；不配置则跳过写入）
   middle_target_table: muslim.ai_muslim.ai_muslim_algo_rec_recall_post_list_txt
   output_cols:

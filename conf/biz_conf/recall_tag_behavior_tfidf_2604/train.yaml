@@ -21,6 +21,10 @@ score:
   # 时间衰减：牛顿冷却（半衰期 15 天）
   half_life_days: 15
 
+  # 为 false 时该项不参与 score_part 乘法（视为 1），便于对比召回率；默认 true
+  multiply_tfidf: true
+  multiply_time_decay: true
+
   # D 方案：每个 tag 只取 topK 帖子作为候选（默认 3）
   tag_post_top_k: 3
 

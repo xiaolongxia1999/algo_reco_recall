@@ -2,10 +2,11 @@
 """
 基于「用户-帖子行为明细」做标签召回打分（用户-标签画像）。
 
-score = tfidf(tag) * time_decay(dt_event) * behavior_weight * behavior_value
+score = tfidf(tag) * time_decay(dt_event) * behavior_weight * behavior_value；
+其中 tfidf、时间衰减可在 ``score.multiply_tfidf`` / ``score.multiply_time_decay`` 关闭（对应因子视为 1），便于调参。
 
-- tfidf(tag)：来自 src/recall/core/tag_tfidf_stat.py 产出的 json 字典
-- time_decay：半衰期 15 天（可配），decay = 0.5 ** (days_ago / half_life_days)
+- tfidf(tag)：来自 src/recall/core/tag_tfidf_stat.py 产出的 json 字典；可用 ``multiply_tfidf: false`` 关闭乘项
+- time_decay：牛顿冷却（半衰期 ``half_life_days`` 可配）；可用 ``multiply_time_decay: false`` 关闭乘项
 - behavior_weight：从配置读取（默认都为 1）
 - behavior_value：
     - 对 is_* 行为：0/1
@@ -53,6 +54,21 @@ def _parse_args():
     p.add_argument("--iteration", type=str, required=True, help="配置目录名，如 recall_tag_behavior_tfidf")
     p.add_argument("--dt", type=str, required=True, help="任务日期 yyyy-MM-dd")
     return p.parse_args()
+
+
+def _score_cfg_bool(score_cfg, key: str, default: bool = True) -> bool:
+    """解析 train.yaml ``score`` 下的布尔（兼容 true/false 字符串）。"""
+    v = _cfg_get(score_cfg, key, default)
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    s = str(v).strip().lower()
+    if s in ("1", "true", "yes", "y", "on"):
+        return True
+    if s in ("0", "false", "no", "n", "off", ""):
+        return False
+    return default
 
 
 class TagBehaviorRecallWorkflow:
@@ -279,6 +295,8 @@ class TagBehaviorRecallWorkflow:
         weights = dict(score_cfg.behavior_weights)
         tag_post_top_k = int(getattr(score_cfg, "tag_post_top_k", 3) or 3)
         top_n = int(getattr(save_cfg, "top_n", 200) or 200)
+        mul_tfidf = _score_cfg_bool(score_cfg, "multiply_tfidf", True)
+        mul_time_decay = _score_cfg_bool(score_cfg, "multiply_time_decay", True)
 
         ev_yaml = _cfg_get(self.cfg, 'evaluate')
         eval_on = bool(ev_yaml and _cfg_get(ev_yaml, 'enabled', True))
@@ -290,7 +308,8 @@ class TagBehaviorRecallWorkflow:
 
         log.logger.info(
             f"tag recall workflow start: iteration={self.iteration}, dt={self.dt}, "
-            f"days={int(self.cfg.data.days)}, tag_post_top_k={tag_post_top_k}, top_n={top_n}, eval_on={eval_on}"
+            f"days={int(self.cfg.data.days)}, tag_post_top_k={tag_post_top_k}, top_n={top_n}, eval_on={eval_on}, "
+            f"multiply_tfidf={mul_tfidf}, multiply_time_decay={mul_time_decay}"
         )
         log.logger.info(f"behavior_weights keys={list(weights.keys())}")
 
@@ -331,10 +350,14 @@ class TagBehaviorRecallWorkflow:
                 if k in df_ut.columns:
                     contrib = contrib + w_lit * F.coalesce(F.col(k).cast("double"), F.lit(0.0))
 
-        df_ut = df_ut.withColumn("tfidf", tfidf_udf(F.col("tag"))).withColumn(
-            "score_part", F.col("tfidf") * F.col("time_decay") * contrib
+        df_ut = df_ut.withColumn("tfidf", tfidf_udf(F.col("tag")))
+        tf_part = F.when(F.lit(mul_tfidf), F.col("tfidf")).otherwise(F.lit(1.0))
+        decay_part = F.when(F.lit(mul_time_decay), F.col("time_decay")).otherwise(F.lit(1.0))
+        df_ut = df_ut.withColumn("score_part", tf_part * decay_part * contrib)
+        log.logger.info(
+            f"score_part = (tfidf if multiply_tfidf else 1) * (time_decay if multiply_time_decay else 1) * "
+            f"behavior_contrib | multiply_tfidf={mul_tfidf}, multiply_time_decay={mul_time_decay}"
         )
-        log.logger.info("tfidf + time_decay + contrib computed")
 
         user_tag = df_ut.groupBy("user_id", "tag").agg(F.sum(F.col("score_part")).alias("tag_score"))
         log.logger.info(f"user-tag profile ready: rows={user_tag.count()}, users={user_tag.select('user_id').distinct().count()}")
@@ -418,14 +441,16 @@ class TagBehaviorRecallWorkflow:
             )
 
         doris_stream_load_done = False
-        if save_cfg and _cfg_get(save_cfg, 'middle_target_table'):
-            log_merged_recall_partition_user_stats(self.spark, save_path, user_col)
-            log.logger.info('start write Doris (stream load)...')
-            load_and_save(self.iteration, self.dt, self.spark, save_path)
-            doris_stream_load_done = True
-            log.logger.info('write Doris done!')
-        elif save_cfg and not _cfg_get(save_cfg, 'middle_target_table'):
-            log.logger.warning('未配置 save.middle_target_table，跳过 Doris 写入')
+
+        ## todo:保存，后续再放开
+        # if save_cfg and _cfg_get(save_cfg, 'middle_target_table'):
+        #     log_merged_recall_partition_user_stats(self.spark, save_path, user_col)
+        #     log.logger.info('start write Doris (stream load)...')
+        #     load_and_save(self.iteration, self.dt, self.spark, save_path)
+        #     doris_stream_load_done = True
+        #     log.logger.info('write Doris done!')
+        # elif save_cfg and not _cfg_get(save_cfg, 'middle_target_table'):
+        #     log.logger.warning('未配置 save.middle_target_table，跳过 Doris 写入')
 
         if metric_path and doris_stream_load_done:
             user_stats_pdf = doris_recall_post_list_user_stats_pdf(self.spark, self.dt, user_col)
