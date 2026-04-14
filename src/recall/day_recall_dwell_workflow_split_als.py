@@ -987,6 +987,7 @@ class DwellRecallWorkflowSplitAls(object):
                     recall_partition=part_name, feature_col='features', spark=self.spark
                 )
                 log.logger.info(f'[{route_key}] ucf ann search ready: {u_similar_path}')
+                log.logger.info(f'ucf strip history: {strip_bh}')
                 save_path = ucf(
                     df_behavior=df_behavior, dt=self.dt,
                     id_col=user_col, behave_col='item_list',
@@ -1006,6 +1007,7 @@ class DwellRecallWorkflowSplitAls(object):
                     recall_partition=part_name, feature_col='features', spark=self.spark
                 )
                 log.logger.info(f'[{route_key}] icf ann search ready: {i_similar_path}')
+                log.logger.info(f'icf strip history: {strip_bh}')
                 recent_n = int(_cfg_get(route_val, 'recent_n', 20))
                 save_path = icf(
                     df_behavior=df_behavior, dt=self.dt,
