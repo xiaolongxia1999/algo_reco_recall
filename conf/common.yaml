@@ -38,6 +38,11 @@ doris_read:
   password: 'or_2d_tG0wtNhgW_'
   database: 'muslim.ai_muslim'
   driver: 'com.mysql.jdbc.Driver'
+  # 与 doris_write 对齐：大结果集 JDBC 读避免 Communications link failure（仍可从 doris_write 继承未写项）
+  jdbc_fetch_size: 10000
+  jdbc_query_timeout: 7200
+  jdbc_socket_timeout_ms: 7200000
+  jdbc_connect_timeout_ms: 60000
 
 # 特大权限
 doris_write:

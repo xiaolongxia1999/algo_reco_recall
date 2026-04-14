@@ -15,7 +15,13 @@ from conf.system import PathConfig
 
 # doris 配置里给 Spark JDBC 用的项，不可传给 pymysql.connect
 _DORIS_PYMYSQL_SKIP_KEYS = frozenset(
-    {"driver", "jdbc_fetch_size", "jdbc_query_timeout", "jdbc_socket_timeout_ms"}
+    {
+        "driver",
+        "jdbc_fetch_size",
+        "jdbc_query_timeout",
+        "jdbc_socket_timeout_ms",
+        "jdbc_connect_timeout_ms",
+    }
 )
 
 
@@ -72,9 +78,23 @@ class DorisHelper:
             jdbc_url = f"jdbc:mysql://{host}:{port}/{database}?useSSL=false"
         else:
             jdbc_url = f"jdbc:mysql://{host}/{database}?useSSL=false"
-        sock_ms = self.props.get('jdbc_socket_timeout_ms')
-        if sock_ms is not None:
-            jdbc_url += f"&socketTimeout={int(sock_ms)}"
+        # 长时间 JDBC 拉取（Spark 读 Doris）时，若 URL 未显式设置 socketTimeout，中间件/驱动易在约 30～60s
+        # 空闲后出现 Communications link failure / EOF；默认给足时长并打开 tcpKeepAlive。
+        sock_ms = self.props.get("jdbc_socket_timeout_ms")
+        if sock_ms is None:
+            sock_ms = 7_200_000
+        else:
+            sock_ms = int(sock_ms)
+        conn_ms = self.props.get("jdbc_connect_timeout_ms")
+        if conn_ms is None:
+            conn_ms = 60_000
+        else:
+            conn_ms = int(conn_ms)
+        jdbc_url += (
+            f"&connectTimeout={conn_ms}"
+            f"&socketTimeout={sock_ms}"
+            f"&tcpKeepAlive=true"
+        )
         properties = {
             "user": user,
             "password": password,

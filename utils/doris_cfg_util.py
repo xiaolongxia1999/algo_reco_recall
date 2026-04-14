@@ -27,7 +27,12 @@ def doris_read_props(common_cfg):
     if not r:
         raise ValueError('common.yaml 需配置 doris_read（或向下兼容顶层 doris）')
     w = _section_to_mapping(getattr(common_cfg, 'doris_write', None))
-    for k in ('jdbc_fetch_size', 'jdbc_query_timeout', 'jdbc_socket_timeout_ms'):
+    for k in (
+        'jdbc_fetch_size',
+        'jdbc_query_timeout',
+        'jdbc_socket_timeout_ms',
+        'jdbc_connect_timeout_ms',
+    ):
         if r.get(k) is None and w.get(k) is not None:
             r[k] = w[k]
     return r
