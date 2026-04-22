@@ -14,7 +14,7 @@ route:
     name: "dwell_ucf_hybrid"
     exclude_behavior_history_from_output: true
     ann_search:
-      top_n: 20
+      top_n: 100
     limit: 150
     als:
       rank: 32

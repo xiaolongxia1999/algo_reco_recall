@@ -7,6 +7,7 @@
 
 import os
 import json
+import math
 from collections import defaultdict
 
 import pandas as pd
@@ -37,6 +38,7 @@ def icf(
     raw_recall_col=None,
     exclude_behavior_history_from_output=False,
     write_partitions=None,
+    ann_config_top_n=None,
 ):
 
     # dt = '2025-07-01'
@@ -52,6 +54,11 @@ def icf(
     # limit = 100  # internal_truncate=True 时 pandas 内最多保留条数；False 时不截断
     # recent_n = 20  # 最近的N条行为
     # output_col = 'post_list'  # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
+    #
+    # ann_config_top_n: 与 ann_search.top_n 一致。若与 recent_n 同时给入，当某用户 recent
+    # 截断后条数 n_anchor 小于 recent_n 时，对该用户每条边仅取前 k 个 item–item 邻居
+    # k=ceil(ann_config_top_n*recent_n/n_anchor)（上取整）；否则 k=ann_config_top_n。需与上游
+    # FAISS 的 K 上界（通常按全量最稀用户放大的 top_n）配合；None 时保持原逻辑（整表邻居全用）
     #
     spark = df_behavior.sparkSession
 
@@ -107,8 +114,34 @@ def icf(
         )
         df_joined = df_joined.join(df_anchor, on=id_col, how='left')
 
+    t0 = int(ann_config_top_n) if ann_config_top_n is not None and int(ann_config_top_n) > 0 else 0
+    r0 = int(recent_n) if int(recent_n) > 0 else 0
+
+    def _slice_similar_lists(sim_list, sc_list, k_per_list):
+        if k_per_list is None:
+            if sim_list is None or sc_list is None:
+                return [], []
+            sim_list = list(sim_list) if not isinstance(sim_list, list) else sim_list
+            sc_list = list(sc_list) if not isinstance(sc_list, list) else sc_list
+            return sim_list, sc_list
+        if sim_list is None or sc_list is None:
+            return [], []
+        sim_list = list(sim_list) if not isinstance(sim_list, list) else sim_list
+        sc_list = list(sc_list) if not isinstance(sc_list, list) else sc_list
+        k = min(int(k_per_list), len(sim_list), len(sc_list))
+        if k <= 0:
+            return [], []
+        return sim_list[:k], sc_list[:k]
+
     def calc_score(pdf):
         id_val = str(pdf.iloc[0][id_col])
+        n_anchor = int(len(pdf))
+        if t0 > 0 and r0 > 0 and n_anchor < r0:
+            k_per_list = int(math.ceil(float(t0 * r0) / float(max(1, n_anchor))))
+        elif t0 > 0:
+            k_per_list = t0
+        else:
+            k_per_list = None
         dic_score = defaultdict(lambda: [0.0, 0.0])
         for idx, row in pdf.iterrows():
             rating = row[rating_col]
@@ -118,6 +151,7 @@ def icf(
             if similar_items is None or similar_scores is None:
                 similar_items = []
                 similar_scores = []
+            similar_items, similar_scores = _slice_similar_lists(similar_items, similar_scores, k_per_list)
             dic = dict(zip(similar_items, similar_scores))
             for k, v in dic.items():
                 dic_score[k][0] += rating * v

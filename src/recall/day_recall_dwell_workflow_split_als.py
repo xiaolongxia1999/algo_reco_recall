@@ -6,6 +6,10 @@
 - 每路子字典内须有 **`als`**：该路 ALS 训练参数（``rank`` / ``max_iter`` / ``reg_param`` / ``test_ratio`` /
   ``cold_start_strategy`` 等，与原先顶层 ``als`` 相同）；可选 ``matrix.rating_preprocess``。
 - 每路单独构建评分矩阵、单独训练 ALS、向量落盘命名空间含 route 子键，互不覆盖。
+- **ICF 仅 ANN 向量化建邻居**：FAISS 的 ``top_n`` 需覆盖「最稀疏用户」的 per-user 需要（
+  见 ``recall.route.icf`` 中按每用户 `n_anchor` 动态截取 ``k=ceil(配置 top_n*配置 recent_n / n_anchor)``），
+  本流程里将 item–item 邻居数抬到 ``max(配置 top_n, ceil(…/全表 min(...)) )`` 并**向上取整**（
+  受 ``DWELL_SPLIT_ANN_TOP_N_CAP`` 上界，默认 10000）；**UCF 仍用配置中的 ann_search.top_n 不变**。
 
 train.yaml 示例::
 
@@ -66,6 +70,7 @@ repartition）、``DWELL_SPLIT_PARQUET_BLOCK_MB``（默认 32，Parquet block �
 import argparse
 import gc
 import json
+import math
 import os
 import os.path as osp
 import time
@@ -128,6 +133,50 @@ def _cfg_bool(d, key, default=False):
     if s in ('0', 'false', 'no', 'n', 'off', ''):
         return False
     return default
+
+
+def _icf_faiss_k_bound_from_behavior(
+    config_top_n,
+    reference_recent_n,
+    df_behavior,
+    behave_col,
+    ann_top_n_cap=10000,
+):
+    """
+    仅 ICF 的 FAISS 阶段：在 ``icf()`` 里每条边按用户 *各自* 的 n_anchor 取
+    ``k=ceil(config_top_n*reference_recent_n/n_anchor)`` 条 item 邻居。FAISS 只能产一份全局
+    K 邻居/物品，K 需 ``>=`` 最稀疏用户所需。这里用全表
+    ``min( reference_recent_n, 每用户行为长 )`` 的**最小值** m 计算::
+
+        K = max(config_top_n, ceil(config_top_n * reference_recent_n / max(1, m)))
+
+    Returns
+    -------
+    tuple[int, int]
+        (FAISS 的 top_n, 全表 min_eff，便于日志)
+    """
+    t0 = int(config_top_n)
+    r0 = int(reference_recent_n)
+    if t0 <= 0 or r0 <= 0:
+        return t0, 0
+    n = (
+        df_behavior.select(
+            F.least(F.lit(r0), F.size(F.col(behave_col)).cast('int')).alias('eff_n')
+        )
+        .agg(F.min('eff_n').alias('m'))
+        .first()
+    )
+    if n is None or n['m'] is None:
+        return t0, 0
+    min_eff = int(n['m'])
+    if min_eff >= r0:
+        return t0, min_eff
+    den = max(1, min_eff)
+    dyn = int(math.ceil(float(t0 * r0) / float(den)))
+    out = max(t0, dyn)
+    if ann_top_n_cap is not None and int(ann_top_n_cap) > 0:
+        out = min(out, int(ann_top_n_cap))
+    return out, min_eff
 
 
 def _safe_route_cache_token(route_key):
@@ -939,6 +988,14 @@ class DwellRecallWorkflowSplitAls(object):
         pending_evals = []
         parq_wp = self.recall_parquet_write_partitions()
 
+        _ann_top_n_cap_env = os.environ.get('DWELL_SPLIT_ANN_TOP_N_CAP', '10000').strip()
+        try:
+            _ann_top_n_cap = int(_ann_top_n_cap_env) if _ann_top_n_cap_env else 10000
+        except ValueError:
+            _ann_top_n_cap = 10000
+        if _ann_top_n_cap <= 0:
+            _ann_top_n_cap = 10000
+
         for route_key, recall_type, route_val in routes:
             als_t = _cfg_get(route_val, 'als')
             if not als_t:
@@ -1002,13 +1059,23 @@ class DwellRecallWorkflowSplitAls(object):
                 )
                 log.logger.info(f'[{route_key}] ucf recall done: {save_path}')
             else:
+                ref_r_icf = int(_cfg_get(route_val, 'recent_n', 20))
+                icf_ann_config_top = int(top_n)
+                top_n_faiss, min_eff_n = _icf_faiss_k_bound_from_behavior(
+                    icf_ann_config_top, ref_r_icf, df_behavior, 'item_list', ann_top_n_cap=_ann_top_n_cap
+                )
+                log.logger.info(
+                    f'[{route_key}] icf ann (FAISS K): top_n_config={icf_ann_config_top} recent_n={ref_r_icf} '
+                    f'min_eff_n={min_eff_n} faiss_k={top_n_faiss} (cap={_ann_top_n_cap})；'
+                    f'per-user 邻居数见 icf(ann_config_top_n) 与 recent_n 公式'
+                )
                 i_similar_path = distribute_ann_search_faiss(
-                    i_path, top_n=int(top_n), id_col=item_col,
+                    i_path, top_n=int(top_n_faiss), id_col=item_col,
                     recall_partition=part_name, feature_col='features', spark=self.spark
                 )
                 log.logger.info(f'[{route_key}] icf ann search ready: {i_similar_path}')
                 log.logger.info(f'icf strip history: {strip_bh}')
-                recent_n = int(_cfg_get(route_val, 'recent_n', 20))
+                recent_n = ref_r_icf
                 save_path = icf(
                     df_behavior=df_behavior, dt=self.dt,
                     id_col=user_col, behave_col='item_list',
@@ -1017,6 +1084,7 @@ class DwellRecallWorkflowSplitAls(object):
                     limit=int(limit_v), ann_search_path=i_similar_path,
                     recall_partition=part_name,
                     recent_n=recent_n,
+                    ann_config_top_n=icf_ann_config_top,
                     internal_truncate=False,
                     raw_recall_col='recalled' if strip_bh else None,
                     exclude_behavior_history_from_output=strip_bh,
