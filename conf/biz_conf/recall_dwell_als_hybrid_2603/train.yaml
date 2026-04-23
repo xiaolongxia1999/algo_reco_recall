@@ -9,20 +9,20 @@ data:
     dwell_col: "total_dwell_s"
 
 route:
-  dwell_ucf:
-    type: ucf
-    name: "dwell_ucf_hybrid"
-    exclude_behavior_history_from_output: true
-    ann_search:
-      top_n: 50
-    limit: 150
-    als:
-      rank: 32
-      max_iter: 40
-      reg_param: 1.0
-      test_ratio: 0.0
-      cold_start_strategy: "drop"
-      matrix: {}
+#  dwell_ucf:
+#    type: ucf
+#    name: "dwell_ucf_hybrid"
+#    exclude_behavior_history_from_output: true
+#    ann_search:
+#      top_n: 50
+#    limit: 150
+#    als:
+#      rank: 32
+#      max_iter: 40
+#      reg_param: 1.0
+#      test_ratio: 0.0
+#      cold_start_strategy: "drop"
+#      matrix: {}
   dwell_icf:
     type: icf
     name: "dwell_icf_hybrid"
