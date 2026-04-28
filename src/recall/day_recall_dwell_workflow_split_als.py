@@ -1014,6 +1014,18 @@ class DwellRecallWorkflowSplitAls(object):
         recall_summaries = {}
         pending_evals = []
         parq_wp = self.recall_parquet_write_partitions()
+        # local[*] 下 repartition 会触发大 shuffle，所有内存压力落在 driver（executor=driver）上，易 OOM；
+        # 若用户未显式配置 DWELL_SPLIT_RECALL_WRITE_PARTITIONS，则默认关闭该 repartition。
+        try:
+            _wp_env = os.environ.get('DWELL_SPLIT_RECALL_WRITE_PARTITIONS', '').strip()
+            if (not _wp_env) and str(self.spark.sparkContext.master).startswith('local') and parq_wp:
+                log.logger.info(
+                    f'检测到 master={self.spark.sparkContext.master} 且未显式设置 DWELL_SPLIT_RECALL_WRITE_PARTITIONS，'
+                    f'为降低 driver shuffle 内存压力，关闭 recall 写盘前 repartition（原={parq_wp}）'
+                )
+                parq_wp = None
+        except Exception:
+            pass
 
         _ann_top_n_cap_env = os.environ.get('DWELL_SPLIT_ANN_TOP_N_CAP', '10000').strip()
         try:
