@@ -448,6 +448,10 @@ class DwellRecallWorkflowSplitAls(object):
         """释放训练阶段 Spark 堆与缓存，重建 Session（Hive、Doris helper 同步重建）。"""
         log.logger.info('停止当前 SparkSession 以释放 JVM 堆，随后重建 Session…')
         try:
+            try:
+                self.spark.catalog.clearCache()
+            except Exception:
+                pass
             self.spark.stop()
         finally:
             gc.collect()
@@ -455,6 +459,18 @@ class DwellRecallWorkflowSplitAls(object):
         self._configure_spark_parquet_for_recall_read()
         self._configure_spark_parquet_heavy_string_write()
         self.helper = DorisHelper(self.spark, self.doris_cfg)
+
+    @staticmethod
+    def restart_before_each_route():
+        """
+        每次执行一条召回 route 前是否重启 SparkSession（默认开启）。
+        用于隔离各路 ALS/ANN/召回过程产生的 JVM 堆与 executor 内存占用，避免多路累积 OOM。
+
+        环境变量：
+        - DWELL_SPLIT_RESTART_BEFORE_EACH_ROUTE=0 关闭（兼容旧行为）
+        """
+        v = os.environ.get('DWELL_SPLIT_RESTART_BEFORE_EACH_ROUTE', '1').strip().lower()
+        return v not in ('0', 'false', 'no', 'off')
 
     @staticmethod
     def _read_config(iteration=None, read_common=False):
@@ -872,7 +888,13 @@ class DwellRecallWorkflowSplitAls(object):
 
             df_raw = df_day if df_raw is None else df_raw.union(df_day)
 
-        self.df_raw_for_label = df_raw
+        # df_raw_for_label 需跨 SparkSession 重启可恢复：先落盘再读回
+        dt_safe = str(self.dt).replace('-', '_')
+        raw_union_root = osp.join(cache_root, 'df_raw_for_label', self.iteration, dt_safe)
+        raw_union_path = osp.join(raw_union_root, 'data')
+        os.makedirs(raw_union_root, exist_ok=True)
+        df_raw.write.mode('overwrite').parquet(raw_union_path)
+        self.df_raw_for_label = self.spark.read.parquet(raw_union_path)
 
         # def _load_local(sample_day_list):
         #     day = sample_day_list[0]
@@ -899,7 +921,12 @@ class DwellRecallWorkflowSplitAls(object):
         df_train = self.spark.read.parquet(df_train_path)
 
         # 先构建 label_df，供多 route 复用（避免重复计算）
+        label_ckpt_root = osp.join(cache_root, 'label_df', self.iteration, dt_safe)
+        label_ckpt_path = osp.join(label_ckpt_root, 'data')
+        os.makedirs(label_ckpt_root, exist_ok=True)
         label_df = self._build_label_df(self.df_raw_for_label)
+        label_df.write.mode('overwrite').parquet(label_ckpt_path)
+        label_df = self.spark.read.parquet(label_ckpt_path)
         # 评估集统计：每个用户 label 中的“播放 item 数”分桶（用于观察评估集覆盖和热门程度）
         # 分桶区间： [0,1,2,3,4,5,6,10,20,50,100)（按 item_cnt 的整数值映射为如下 buckets）
         # [0,1)  -> 0
@@ -997,6 +1024,14 @@ class DwellRecallWorkflowSplitAls(object):
             _ann_top_n_cap = 10000
 
         for route_key, recall_type, route_val in routes:
+            if self.restart_before_each_route():
+                log.logger.info(f'[{route_key}] route 开始前重启 SparkSession（可用 DWELL_SPLIT_RESTART_BEFORE_EACH_ROUTE=0 关闭）')
+                self._restart_spark_session()
+                # SparkSession 重启后，所有 DataFrame 需要从 Parquet 重新读回
+                df_train = self.spark.read.parquet(df_train_path)
+                label_df = self.spark.read.parquet(label_ckpt_path)
+                self.df_raw_for_label = self.spark.read.parquet(raw_union_path)
+
             als_t = _cfg_get(route_val, 'als')
             if not als_t:
                 log.logger.error(f'route「{route_key}」缺少 als 配置，跳过')
