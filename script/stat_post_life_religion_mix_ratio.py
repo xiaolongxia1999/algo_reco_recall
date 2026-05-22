@@ -27,8 +27,8 @@ MySQL 标签缓存：data/ummah_post_feature_cache/，有缓存则下次直接�
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --limit 1000
+  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --tag-ratio-threshold 0.7
-  # --tag-ratio-threshold 1.0 等价于旧规则（生活/宗教类标签占比需 100%）
 """
 
 from __future__ import annotations
@@ -191,7 +191,7 @@ def _classify_by_tag_ratio(tags: List[str], tag_ratio_threshold: float) -> str:
     return POST_CATEGORY_MIXED
 
 
-def classify_post_category(recommended_tags: Optional[str], tag_ratio_threshold: float = 0.7) -> str:
+def classify_post_category(recommended_tags: Optional[str], tag_ratio_threshold: float = 1.0) -> str:
     return _classify_by_tag_ratio(_parse_tags(recommended_tags), tag_ratio_threshold)
 
 
@@ -708,7 +708,7 @@ def _stat_for_group(
 def run(
     dt: str,
     limit: Optional[int] = None,
-    tag_ratio_threshold: float = 0.7,
+    tag_ratio_threshold: float = 1.0,
     refresh_tags_cache: bool = False,
 ):
     summary: Dict[str, Any] = {
@@ -782,8 +782,8 @@ def _parse_args():
     p.add_argument(
         "--tag-ratio-threshold",
         type=float,
-        default=0.7,
-        help="生活/宗教帖判定阈值：该类标签数占帖子标签总数比例需>=该值(0~1)。默认0.7；1.0等价旧规则100%",
+        default=1.0,
+        help="生活/宗教帖判定阈值：该类标签数占帖子标签总数比例需>=该值(0~1)。默认1.0(100%%)；0.7表示70%%",
     )
     p.add_argument(
         "--refresh-tags-cache",
