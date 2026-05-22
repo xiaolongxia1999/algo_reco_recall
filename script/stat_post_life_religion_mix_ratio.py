@@ -11,6 +11,7 @@
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
+  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --limit 1000
 """
 
 from __future__ import annotations
@@ -159,7 +160,8 @@ def _build_classify_udf():
     return F.udf(_classify, T.StringType())
 
 
-def _load_exposure_df(spark, doris_helper: DorisHelper, dt: str):
+def _load_exposure_df(spark, doris_helper: DorisHelper, dt: str, limit: Optional[int] = None):
+    limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
     sql = f"""
         SELECT
             CAST(post_id AS STRING) AS post_id,
@@ -170,20 +172,25 @@ def _load_exposure_df(spark, doris_helper: DorisHelper, dt: str):
           AND post_id IS NOT NULL
           AND CAST(post_id AS STRING) <> ''
           AND user_id IS NOT NULL
-          AND CAST(user_id AS STRING) <> '-1'
+          AND CAST(user_id AS STRING) <> '-1'{limit_clause}
     """.strip()
-    log.logger.info("load exposure from doris, post_oper_type=2, dt=%s", dt)
+    log.logger.info(
+        "load exposure from doris, post_oper_type=2, dt=%s%s",
+        dt,
+        f", limit={limit}" if limit is not None else "",
+    )
     return doris_helper.doris_jdbc_read(sql, is_table=False, database=doris_helper.props["database"])
 
 
-def _load_post_tags_df(spark):
-    sql = """
+def _load_post_tags_df(spark, limit: Optional[int] = None):
+    limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
+    sql = f"""
         SELECT
             CAST(id AS CHAR) AS post_id,
             recommended_tags
         FROM muslim_recommend.ummah_post_feature
         WHERE recommended_tags IS NOT NULL
-          AND TRIM(recommended_tags) <> ''
+          AND TRIM(recommended_tags) <> ''{limit_clause}
     """.strip()
     mysql_props = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml")).mysql
     conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
@@ -200,7 +207,11 @@ def _load_post_tags_df(spark):
     if "post_id" not in pdf.columns or "recommended_tags" not in pdf.columns:
         raise SystemExit(f"mysql tags must have post_id,recommended_tags; got={list(pdf.columns)}")
 
-    log.logger.info("mysql post tags loaded: rows=%s", pdf.shape[0])
+    log.logger.info(
+        "mysql post tags loaded: rows=%s%s",
+        pdf.shape[0],
+        f", limit={limit}" if limit is not None else "",
+    )
     records = pdf[["post_id", "recommended_tags"]].astype(str).values.tolist()
     return spark.sparkContext.parallelize(records).toDF(["post_id", "recommended_tags"])
 
@@ -214,14 +225,14 @@ def _log_ratio(title: str, counts: dict, total: int):
         log.logger.info("  %s: count=%s, ratio=%.4f%%", cat, c, pct)
 
 
-def run(dt: str):
+def run(dt: str, limit: Optional[int] = None):
     spark = _init_spark()
     try:
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
         doris_helper = DorisHelper(spark, doris_read_props(common_cfg))
 
-        df_expo = _load_exposure_df(spark, doris_helper, dt)
-        df_tags = _load_post_tags_df(spark)
+        df_expo = _load_exposure_df(spark, doris_helper, dt, limit=limit)
+        df_tags = _load_post_tags_df(spark, limit=limit)
 
         classify_udf = _build_classify_udf()
         # 左关联：特征表无标签/无记录的曝光也归为混合帖
@@ -246,13 +257,13 @@ def run(dt: str):
         )
 
         # 曝光次数维度
-        expo_by_cat = {r["post_category"]: r["cnt"] for r in df_joined.groupBy("post_category").count().collect()}
+        expo_by_cat = {r["post_category"]: r["count"] for r in df_joined.groupBy("post_category").count().collect()}
         _log_ratio("按曝光次数统计", expo_by_cat, joined_total)
 
         # 去重帖子维度
         df_post_cat = df_joined.select("post_id", "post_category").dropDuplicates(["post_id"])
         post_total = df_post_cat.count()
-        post_by_cat = {r["post_category"]: r["cnt"] for r in df_post_cat.groupBy("post_category").count().collect()}
+        post_by_cat = {r["post_category"]: r["count"] for r in df_post_cat.groupBy("post_category").count().collect()}
         _log_ratio("按去重帖子数统计", post_by_cat, post_total)
 
         # 抽样校验 Python 分类与 UDF 一致
@@ -267,6 +278,12 @@ def run(dt: str):
 def _parse_args():
     p = argparse.ArgumentParser(description="统计生活帖/宗教帖/混合帖曝光占比")
     p.add_argument("--dt", required=True, help="分区日期 yyyy-MM-dd")
+    p.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="demo 模式：Doris 曝光表与 MySQL 标签表均只读取前 N 行；不指定则查全量",
+    )
     return p.parse_args()
 
 
@@ -275,9 +292,11 @@ def main():
     log_path = osp.join(PathConfig.LOG_DIR, "stat_post_life_religion_mix_ratio")
     os.makedirs(PathConfig.LOG_DIR, exist_ok=True)
     log.init_logger("script", filename=log_path)
-    log.logger.info("start stat_post_life_religion_mix_ratio, dt=%s", args.dt)
+    log.logger.info("start stat_post_life_religion_mix_ratio, dt=%s, limit=%s", args.dt, args.limit)
     log.logger.info("life_tags=%s, religious_tags=%s", len(LIFE_TAGS), len(RELIGIOUS_TAGS))
-    run(args.dt)
+    if args.limit is not None and args.limit <= 0:
+        raise SystemExit("--limit must be a positive integer")
+    run(args.dt, limit=args.limit)
     log.logger.info("done")
 
 
