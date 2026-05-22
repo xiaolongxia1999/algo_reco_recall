@@ -10,14 +10,18 @@
 
 真实曝光：下发记录按 user_id、post_id、session_id、dt 与曝光日志内关联，仅保留能关联上的记录。
 
-分组（按实验策略 response_strategyflag 筛选，name 为推荐入口不参与分组）：
-- 对照组：response_strategyflag in (post-new, post-old)，response_sessionid 非空，scenario=post_recommend
-- 实验组：response_strategyflag in (post-new-b, post-old-b)，response_sessionid 非空，scenario=post_recommend
+分组（按 response_strategyflag 筛选）：
+- 汇总：对照组(post-new+post-old)、实验组(post-new-b+post-old-b)
+- 明细：post-new、post-new-b、post-old、post-old-b（分新老用户对比）
+
+MySQL 标签缓存：data/ummah_post_feature_cache/，有缓存则下次直接读本地。
 
 每行 response_data 为一页下发结果（JSON 数组），解析 Map.id 得到帖子 post_id。
 
 输出（Spark 结束后打印）：
-- 对照组/实验组：下发帖子、真实曝光帖子 各自的四类/三类占比
+- 汇总：对照组、实验组
+- 明细：post-new、post-new-b、post-old、post-old-b
+- 各组均含：下发、真实曝光 的四类/三类占比
 - ummah_post_feature 库表四类/三类占比
 
 用法：
@@ -35,6 +39,8 @@ import os
 import os.path as osp
 import sys
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
+
+import pandas as pd
 
 ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
 SRC_DIR = osp.join(ROOT_DIR, "src")
@@ -125,11 +131,21 @@ CATEGORIES_3 = (POST_CATEGORY_LIFE, POST_CATEGORY_RELIGIOUS, POST_CATEGORY_MIXED
 
 GROUP_CONTROL = "对照组"
 GROUP_EXPERIMENT = "实验组"
-# (分组名, 实验策略 response_strategyflag 取值)
-GROUP_CONFIG: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+
+# 汇总组 + 4 个策略明细组
+GROUP_CONFIG_AGGREGATE: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (GROUP_CONTROL, ("post-new", "post-old")),
     (GROUP_EXPERIMENT, ("post-new-b", "post-old-b")),
 )
+GROUP_CONFIG_STRATEGY: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("post-new", ("post-new",)),
+    ("post-new-b", ("post-new-b",)),
+    ("post-old", ("post-old",)),
+    ("post-old-b", ("post-old-b",)),
+)
+GROUP_CONFIG_ALL: Tuple[Tuple[str, Tuple[str, ...]], ...] = GROUP_CONFIG_AGGREGATE + GROUP_CONFIG_STRATEGY
+
+POST_FEATURE_CACHE_DIR = osp.join(PathConfig.DATA_DIR, "ummah_post_feature_cache")
 
 DORIS_DELIVERY_TABLE = "ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode"
 DORIS_EXPOSURE_TABLE = "ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode"
@@ -339,18 +355,43 @@ def _join_real_exposure(df_delivered, df_exposure, group_name: str):
     return df_real, real_cnt
 
 
-def _category_for_feature_tags(recommended_tags: Any, tag_ratio_threshold: float) -> str:
-    """ummah_post_feature 表单行：无/空标签为无记录，否则按占比阈值分类。"""
-    if recommended_tags is None:
-        return POST_CATEGORY_NO_RECORD
-    s = str(recommended_tags).strip()
-    if not s or s.lower() == "nan":
-        return POST_CATEGORY_NO_RECORD
-    return classify_post_category(s, tag_ratio_threshold)
+def _post_feature_cache_paths(limit: Optional[int]) -> Tuple[str, str]:
+    os.makedirs(POST_FEATURE_CACHE_DIR, exist_ok=True)
+    key = "full" if limit is None else f"limit_{int(limit)}"
+    parquet_path = osp.join(POST_FEATURE_CACHE_DIR, f"ummah_post_feature_{key}.parquet")
+    csv_path = osp.join(POST_FEATURE_CACHE_DIR, f"ummah_post_feature_{key}.csv.gz")
+    return parquet_path, csv_path
 
 
-def _stat_ummah_post_feature_table(limit: Optional[int], tag_ratio_threshold: float) -> Dict[str, Any]:
-    """统计 muslim_recommend.ummah_post_feature 库中帖子四类/三类分布（按 post_id 去重）。"""
+def _read_post_feature_cache(limit: Optional[int]) -> Optional[pd.DataFrame]:
+    parquet_path, csv_path = _post_feature_cache_paths(limit)
+    if osp.isfile(parquet_path):
+        log.logger.info("load post feature from local cache: %s", parquet_path)
+        return pd.read_parquet(parquet_path)
+    if osp.isfile(csv_path):
+        log.logger.info("load post feature from local cache: %s", csv_path)
+        return pd.read_csv(csv_path, compression="gzip")
+    return None
+
+
+def _save_post_feature_cache(pdf: pd.DataFrame, limit: Optional[int]) -> None:
+    parquet_path, csv_path = _post_feature_cache_paths(limit)
+    try:
+        pdf.to_parquet(parquet_path, index=False)
+        log.logger.info("saved post feature cache: %s, rows=%s", parquet_path, pdf.shape[0])
+    except Exception as e:
+        log.logger.warning("save parquet cache failed (%s), fallback to csv.gz", e)
+        pdf.to_csv(csv_path, index=False, compression="gzip")
+        log.logger.info("saved post feature cache: %s, rows=%s", csv_path, pdf.shape[0])
+
+
+def _fetch_ummah_post_feature_pdf(limit: Optional[int], refresh_cache: bool = False) -> pd.DataFrame:
+    """从 MySQL 拉取 ummah_post_feature，优先读本地缓存。"""
+    if not refresh_cache:
+        cached = _read_post_feature_cache(limit)
+        if cached is not None and not cached.empty:
+            return cached
+
     limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
     sql = f"""
         SELECT
@@ -369,6 +410,36 @@ def _stat_ummah_post_feature_table(limit: Optional[int], tag_ratio_threshold: fl
             pass
 
     if pdf is None or pdf.shape[0] == 0:
+        raise SystemExit("empty mysql ummah_post_feature result")
+    if "post_id" not in pdf.columns or "recommended_tags" not in pdf.columns:
+        raise SystemExit(f"mysql tags must have post_id,recommended_tags; got={list(pdf.columns)}")
+
+    log.logger.info(
+        "mysql ummah_post_feature loaded: rows=%s%s",
+        pdf.shape[0],
+        f", limit={limit}" if limit is not None else "",
+    )
+    _save_post_feature_cache(pdf, limit)
+    return pdf
+
+
+def _category_for_feature_tags(recommended_tags: Any, tag_ratio_threshold: float) -> str:
+    """ummah_post_feature 表单行：无/空标签为无记录，否则按占比阈值分类。"""
+    if recommended_tags is None:
+        return POST_CATEGORY_NO_RECORD
+    s = str(recommended_tags).strip()
+    if not s or s.lower() == "nan":
+        return POST_CATEGORY_NO_RECORD
+    return classify_post_category(s, tag_ratio_threshold)
+
+
+def _stat_ummah_post_feature_table(
+    limit: Optional[int], tag_ratio_threshold: float, refresh_cache: bool = False
+) -> Dict[str, Any]:
+    """统计 muslim_recommend.ummah_post_feature 库中帖子四类/三类分布（按 post_id 去重）。"""
+    try:
+        pdf = _fetch_ummah_post_feature_pdf(limit, refresh_cache=refresh_cache)
+    except SystemExit:
         log.logger.warning("ummah_post_feature table is empty")
         return {
             "record_total": 0,
@@ -404,36 +475,17 @@ def _stat_ummah_post_feature_table(limit: Optional[int], tag_ratio_threshold: fl
     }
 
 
-def _load_post_tags_df(spark, limit: Optional[int] = None):
-    limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
-    sql = f"""
-        SELECT
-            CAST(id AS CHAR) AS post_id,
-            recommended_tags
-        FROM muslim_recommend.ummah_post_feature
-        WHERE recommended_tags IS NOT NULL
-          AND TRIM(recommended_tags) <> ''{limit_clause}
-    """.strip()
-    mysql_props = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml")).mysql
-    conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
-    try:
-        pdf = to_pandas_with_chunks(sql, conn=conn, chunk_size=20000)
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+def _load_post_tags_df(spark, limit: Optional[int] = None, refresh_cache: bool = False):
+    pdf = _fetch_ummah_post_feature_pdf(limit, refresh_cache=refresh_cache)
+    pdf = pdf.drop_duplicates(subset=["post_id"], keep="first")
+    pdf = pdf[
+        pdf["recommended_tags"].notna()
+        & (pdf["recommended_tags"].astype(str).str.strip() != "")
+    ]
+    if pdf.shape[0] == 0:
+        raise SystemExit("no post with recommended_tags in ummah_post_feature cache/mysql result")
 
-    if pdf is None or pdf.shape[0] == 0:
-        raise SystemExit("empty mysql ummah_post_feature tags result")
-    if "post_id" not in pdf.columns or "recommended_tags" not in pdf.columns:
-        raise SystemExit(f"mysql tags must have post_id,recommended_tags; got={list(pdf.columns)}")
-
-    log.logger.info(
-        "mysql post tags loaded: rows=%s%s",
-        pdf.shape[0],
-        f", limit={limit}" if limit is not None else "",
-    )
+    log.logger.info("post tags for join: rows=%s (from cache or mysql)", pdf.shape[0])
     records = pdf[["post_id", "recommended_tags"]].astype(str).values.tolist()
     return spark.sparkContext.parallelize(records).toDF(["post_id", "recommended_tags"])
 
@@ -449,69 +501,85 @@ def _log_ratio(title: str, counts: dict, total: int, categories):
     log.logger.info("  合计: count=%s (占比分母=%s)", cat_sum, total)
 
 
+def _log_one_group_stat(stat: Dict[str, Any]):
+    group_name = stat["group_name"]
+    strategy_flags = stat["strategy_flags"]
+    log.logger.info("")
+    log.logger.info("---------- %s ----------", group_name)
+    log.logger.info(
+        "  过滤条件: response_strategyflag in (%s), scenario=%s, response_sessionid 非空",
+        ", ".join(strategy_flags),
+        SCENARIO_POST_RECOMMEND,
+    )
+    log.logger.info("  下发日志行数: %s", stat["delivery_rows"])
+
+    delivery = stat["delivery"]
+    log.logger.info("  --- 推荐下发 ---")
+    log.logger.info("  下发帖子记录数(展开后): %s", delivery["record_total"])
+    if delivery["record_total"] == 0:
+        log.logger.info("  无下发帖子数据")
+    else:
+        log.logger.info("  特征表无记录数: %s", delivery["no_tag_rows"])
+        _log_ratio(
+            f"{group_name} 下发【四类】无记录+生活+宗教+混合",
+            delivery["by_cat_4"],
+            delivery["record_total"],
+            CATEGORIES_4,
+        )
+        _log_ratio(
+            f"{group_name} 下发【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+            delivery["by_cat_3"],
+            delivery["total_3"],
+            CATEGORIES_3,
+        )
+
+    real_exp = stat["real_exposure"]
+    log.logger.info("  --- 真实曝光（下发 inner join 曝光 post_oper_type=2，关联键 user_id/post_id/session_id/dt）---")
+    log.logger.info("  真实曝光记录数: %s", real_exp["record_total"])
+    if real_exp["record_total"] == 0:
+        log.logger.info("  无真实曝光数据")
+    else:
+        log.logger.info("  特征表无记录数: %s", real_exp["no_tag_rows"])
+        _log_ratio(
+            f"{group_name} 真实曝光【四类】无记录+生活+宗教+混合",
+            real_exp["by_cat_4"],
+            real_exp["record_total"],
+            CATEGORIES_4,
+        )
+        _log_ratio(
+            f"{group_name} 真实曝光【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+            real_exp["by_cat_3"],
+            real_exp["total_3"],
+            CATEGORIES_3,
+        )
+
+
 def _log_conclusion(summary: Dict[str, Any]):
     log.logger.info("")
     log.logger.info("=" * 60)
     log.logger.info("统计结论（Spark 任务已结束）")
     log.logger.info("=" * 60)
     log.logger.info(
-        "分区日期 dt=%s, limit=%s, 标签占比阈值=%s",
+        "分区日期 dt=%s, limit=%s, 标签占比阈值=%s, 标签缓存目录=%s",
         summary["dt"],
         summary["limit"],
         summary["tag_ratio_threshold"],
+        POST_FEATURE_CACHE_DIR,
     )
 
-    for stat in summary["stats"]:
-        group_name = stat["group_name"]
-        strategy_flags = stat["strategy_flags"]
-        log.logger.info("")
-        log.logger.info("---------- %s ----------", group_name)
-        log.logger.info(
-            "  过滤条件: response_strategyflag in (%s), scenario=%s, response_sessionid 非空",
-            ", ".join(strategy_flags),
-            SCENARIO_POST_RECOMMEND,
-        )
-        log.logger.info("  下发日志行数: %s", stat["delivery_rows"])
+    agg_names = {GROUP_CONTROL, GROUP_EXPERIMENT}
+    agg_stats = [s for s in summary["stats"] if s["group_name"] in agg_names]
+    detail_stats = [s for s in summary["stats"] if s["group_name"] not in agg_names]
 
-        delivery = stat["delivery"]
-        log.logger.info("  --- 推荐下发 ---")
-        log.logger.info("  下发帖子记录数(展开后): %s", delivery["record_total"])
-        if delivery["record_total"] == 0:
-            log.logger.info("  无下发帖子数据")
-        else:
-            log.logger.info("  特征表无记录数: %s", delivery["no_tag_rows"])
-            _log_ratio(
-                f"{group_name} 下发【四类】无记录+生活+宗教+混合",
-                delivery["by_cat_4"],
-                delivery["record_total"],
-                CATEGORIES_4,
-            )
-            _log_ratio(
-                f"{group_name} 下发【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
-                delivery["by_cat_3"],
-                delivery["total_3"],
-                CATEGORIES_3,
-            )
+    log.logger.info("")
+    log.logger.info("######## 汇总组：对照组 / 实验组 ########")
+    for stat in agg_stats:
+        _log_one_group_stat(stat)
 
-        real_exp = stat["real_exposure"]
-        log.logger.info("  --- 真实曝光（下发 inner join 曝光 post_oper_type=2，关联键 user_id/post_id/session_id/dt）---")
-        log.logger.info("  真实曝光记录数: %s", real_exp["record_total"])
-        if real_exp["record_total"] == 0:
-            log.logger.info("  无真实曝光数据")
-        else:
-            log.logger.info("  特征表无记录数: %s", real_exp["no_tag_rows"])
-            _log_ratio(
-                f"{group_name} 真实曝光【四类】无记录+生活+宗教+混合",
-                real_exp["by_cat_4"],
-                real_exp["record_total"],
-                CATEGORIES_4,
-            )
-            _log_ratio(
-                f"{group_name} 真实曝光【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
-                real_exp["by_cat_3"],
-                real_exp["total_3"],
-                CATEGORIES_3,
-            )
+    log.logger.info("")
+    log.logger.info("######## 策略明细：post-new / post-new-b / post-old / post-old-b ########")
+    for stat in detail_stats:
+        _log_one_group_stat(stat)
 
     ft = summary.get("feature_table_stat")
     if ft is not None:
@@ -637,7 +705,12 @@ def _stat_for_group(
     }
 
 
-def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
+def run(
+    dt: str,
+    limit: Optional[int] = None,
+    tag_ratio_threshold: float = 0.7,
+    refresh_tags_cache: bool = False,
+):
     summary: Dict[str, Any] = {
         "dt": dt,
         "limit": limit,
@@ -649,8 +722,8 @@ def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
         doris_helper = DorisHelper(spark, doris_read_props(common_cfg))
 
-        df_tags = _load_post_tags_df(spark, limit=limit).dropDuplicates(["post_id"])
-        log.logger.info("[spark] mysql tags dedup by post_id: rows=%s", df_tags.count())
+        df_tags = _load_post_tags_df(spark, limit=limit, refresh_cache=refresh_tags_cache)
+        log.logger.info("[spark] post tags for join: rows=%s", df_tags.count())
 
         classify_udf = _build_classify_udf(tag_ratio_threshold)
         extract_udf = _build_extract_post_ids_udf()
@@ -661,7 +734,7 @@ def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
 
         df_exposure = _load_exposure_df(doris_helper, dt)
 
-        for group_name, strategy_flags in GROUP_CONFIG:
+        for group_name, strategy_flags in GROUP_CONFIG_ALL:
             df_delivery = _load_delivery_log_df(doris_helper, dt, strategy_flags, limit=limit)
             df_delivered, delivery_rows = _delivery_to_delivered_posts_df(df_delivery, extract_udf)
             summary["stats"].append(
@@ -689,12 +762,16 @@ def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
         spark.stop()
         log.logger.info("[spark] spark session stopped")
 
-    summary["feature_table_stat"] = _stat_ummah_post_feature_table(limit, tag_ratio_threshold)
+    summary["feature_table_stat"] = _stat_ummah_post_feature_table(
+        limit, tag_ratio_threshold, refresh_cache=refresh_tags_cache
+    )
     _log_conclusion(summary)
 
 
 def _parse_args():
-    p = argparse.ArgumentParser(description="统计推荐下发日志中帖子分类占比（对照组/实验组）")
+    p = argparse.ArgumentParser(
+        description="统计推荐下发/真实曝光帖子分类占比（对照组/实验组 + 4策略明细）"
+    )
     p.add_argument("--dt", required=True, help="分区日期 yyyy-MM-dd")
     p.add_argument(
         "--limit",
@@ -707,6 +784,11 @@ def _parse_args():
         type=float,
         default=0.7,
         help="生活/宗教帖判定阈值：该类标签数占帖子标签总数比例需>=该值(0~1)。默认0.7；1.0等价旧规则100%",
+    )
+    p.add_argument(
+        "--refresh-tags-cache",
+        action="store_true",
+        help="强制从 MySQL 重新拉取 ummah_post_feature 并覆盖本地缓存",
     )
     return p.parse_args()
 
@@ -727,7 +809,12 @@ def main():
         raise SystemExit("--limit must be a positive integer")
     if not (0 < args.tag_ratio_threshold <= 1):
         raise SystemExit("--tag-ratio-threshold must be in (0, 1]")
-    run(args.dt, limit=args.limit, tag_ratio_threshold=args.tag_ratio_threshold)
+    run(
+        args.dt,
+        limit=args.limit,
+        tag_ratio_threshold=args.tag_ratio_threshold,
+        refresh_tags_cache=args.refresh_tags_cache,
+    )
     log.logger.info("done")
 
 
