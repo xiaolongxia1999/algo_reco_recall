@@ -22,7 +22,7 @@ import argparse
 import os
 import os.path as osp
 import sys
-from typing import FrozenSet, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional
 
 ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
 SRC_DIR = osp.join(ROOT_DIR, "src")
@@ -233,27 +233,65 @@ def _log_ratio(title: str, counts: dict, total: int):
         log.logger.info("  %s: count=%s, ratio=%.4f%%", cat, c, pct)
 
 
+def _log_conclusion(summary: Dict[str, Any]):
+    """Spark 任务结束后再输出统计结论。"""
+    log.logger.info("")
+    log.logger.info("=" * 60)
+    log.logger.info("统计结论（Spark 任务已结束）")
+    log.logger.info("=" * 60)
+    log.logger.info("分区日期 dt=%s, limit=%s", summary["dt"], summary["limit"])
+
+    oper_by_type = summary["oper_by_type"]
+    type_parts = [
+        f"{POST_OPER_LABELS.get(int(k), k)}(type={k})={v}"
+        for k, v in sorted(oper_by_type.items(), key=lambda x: int(x[0]))
+    ]
+    log.logger.info("Doris 行为记录: total=%s, %s", summary["oper_total"], ", ".join(type_parts))
+
+    for stat in summary["stats"]:
+        oper_type = stat["oper_type"]
+        oper_label = stat["oper_label"]
+        record_total = stat["record_total"]
+        log.logger.info("")
+        log.logger.info("---------- post_oper_type=%s(%s) ----------", oper_type, oper_label)
+        if record_total == 0:
+            log.logger.info("  无数据")
+            continue
+        log.logger.info("  记录数: %s", record_total)
+        log.logger.info("  无标签记录数(归为混合帖): %s", stat["no_tag_rows"])
+        _log_ratio(f"post_oper_type={oper_type}({oper_label}) 帖子分类占比（按记录数）", stat["by_cat"], record_total)
+
+    log.logger.info("")
+    log.logger.info("=" * 60)
+    log.logger.info("统计结论输出完毕")
+    log.logger.info("=" * 60)
+
+
 def _count_by_category(df, group_col: str):
     return {r[group_col]: r["count"] for r in df.groupBy(group_col).count().collect()}
 
 
-def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int):
+def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int) -> Dict[str, Any]:
     oper_label = POST_OPER_LABELS[oper_type]
-    count_dim = "发布次数" if oper_type == POST_OPER_PUBLISH else "曝光次数"
 
     df_subset = df_oper.filter(F.col("post_oper_type") == oper_type)
-    oper_total = df_subset.count()
+    record_total = df_subset.count()
     log.logger.info(
-        "---------- post_oper_type=%s(%s) ---------- rows=%s",
+        "[spark] post_oper_type=%s(%s) 记录数=%s",
         oper_type,
         oper_label,
-        oper_total,
+        record_total,
     )
-    if oper_total == 0:
-        log.logger.info("no data for post_oper_type=%s(%s), skip", oper_type, oper_label)
-        return
+    if record_total == 0:
+        return {
+            "oper_type": oper_type,
+            "oper_label": oper_label,
+            "record_total": 0,
+            "no_tag_rows": 0,
+            "by_cat": {},
+        }
 
-    # 左关联：特征表无标签/无记录的也归为混合帖
+    # 左关联：特征表无标签/无记录的也归为混合帖（每条行为记录单独归类，不按 post_id 去重）
     df_joined = (
         df_subset.join(df_tags, on="post_id", how="left")
         .withColumn(
@@ -264,25 +302,25 @@ def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int):
         )
     )
 
-    joined_total = df_joined.count()
     no_tag_rows = df_joined.filter(F.col("recommended_tags").isNull()).count()
+    by_cat = _count_by_category(df_joined, "post_category")
     log.logger.info(
-        "[%s] classified rows=%s, no_tag_in_feature rows=%s (归为混合帖)",
+        "[spark] post_oper_type=%s(%s) 分类统计完成, no_tag_rows=%s",
+        oper_type,
         oper_label,
-        joined_total,
         no_tag_rows,
     )
-
-    by_cat = _count_by_category(df_joined, "post_category")
-    _log_ratio(f"post_oper_type={oper_type}({oper_label}) 按{count_dim}统计", by_cat, joined_total)
-
-    df_post_cat = df_joined.select("post_id", "post_category").dropDuplicates(["post_id"])
-    post_total = df_post_cat.count()
-    post_by_cat = _count_by_category(df_post_cat, "post_category")
-    _log_ratio(f"post_oper_type={oper_type}({oper_label}) 按去重帖子数统计", post_by_cat, post_total)
+    return {
+        "oper_type": oper_type,
+        "oper_label": oper_label,
+        "record_total": record_total,
+        "no_tag_rows": no_tag_rows,
+        "by_cat": by_cat,
+    }
 
 
 def run(dt: str, limit: Optional[int] = None):
+    summary: Dict[str, Any] = {"dt": dt, "limit": limit, "oper_total": 0, "oper_by_type": {}, "stats": []}
     spark = _init_spark()
     try:
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
@@ -291,21 +329,33 @@ def run(dt: str, limit: Optional[int] = None):
         df_oper = _load_post_oper_df(spark, doris_helper, dt, limit=limit)
         df_tags = _load_post_tags_df(spark, limit=limit)
 
-        oper_total = df_oper.count()
-        oper_by_type = _count_by_category(df_oper, "post_oper_type")
-        log.logger.info("doris post oper loaded: total=%s, by_type=%s", oper_total, oper_by_type)
+        summary["oper_total"] = df_oper.count()
+        summary["oper_by_type"] = _count_by_category(df_oper, "post_oper_type")
+        log.logger.info(
+            "[spark] doris loaded: total=%s, by_type=%s",
+            summary["oper_total"],
+            summary["oper_by_type"],
+        )
 
         classify_udf = _build_classify_udf()
         for oper_type in POST_OPER_TYPES:
-            _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type)
+            summary["stats"].append(_stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type))
 
         # 抽样校验 Python 分类与 UDF 一致
         sample = df_tags.limit(5).collect()
         for row in sample:
             py_cat = classify_post_category(row["recommended_tags"])
-            log.logger.info("sample post_id=%s tags=%s -> %s", row["post_id"], row["recommended_tags"][:80], py_cat)
+            log.logger.info(
+                "[spark] sample post_id=%s tags=%s -> %s",
+                row["post_id"],
+                row["recommended_tags"][:80],
+                py_cat,
+            )
     finally:
         spark.stop()
+        log.logger.info("[spark] spark session stopped")
+
+    _log_conclusion(summary)
 
 
 def _parse_args():
