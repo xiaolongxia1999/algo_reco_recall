@@ -486,9 +486,9 @@ def _stat_ummah_post_feature_table(
     record_total = int(pdf.shape[0])
     no_tag_rows = int(by_cat_5.get(POST_CATEGORY_NO_RECORD, 0))
     by_cat_3 = {cat: int(by_cat_5.get(cat, 0)) for cat in CATEGORIES_3}
-    total_3 = sum(by_cat_3.values())
+    total_3 = _slice_group_total(by_cat_3, CATEGORIES_3)
     log.logger.info(
-        "ummah_post_feature table stat done: posts=%s%s, no_tag=%s, tagged_3sum=%s",
+        "ummah_post_feature table stat done: posts=%s%s, no_tag=%s, 三类合计=%s",
         record_total,
         f", limit={limit}" if limit is not None else "",
         no_tag_rows,
@@ -518,15 +518,38 @@ def _load_post_tags_df(spark, limit: Optional[int] = None, refresh_cache: bool =
     return spark.sparkContext.parallelize(records).toDF(["post_id", "recommended_tags"])
 
 
-def _log_ratio(title: str, counts: dict, total: int, categories):
-    log.logger.info("======== %s ========", title)
-    log.logger.info("总量: %s", total)
+def _slice_group_total(counts: Dict, categories: Sequence[str]) -> int:
+    """当前维度切片内帖子数合计（作为占比分母）。"""
+    return sum(int(counts.get(cat, 0)) for cat in categories)
+
+
+def _log_slice_distribution(
+    group_name: str,
+    channel: str,
+    include_no_record: bool,
+    counts: Dict,
+    categories: Sequence[str],
+):
+    """按 分组+渠道+是否包含(无记录) 切片：先数量，再按组内合计算占比。"""
+    flag = "是" if include_no_record else "否"
+    group_total = _slice_group_total(counts, categories)
+    log.logger.info(
+        "  [占比切片] 分组=%s, 渠道=%s, 是否包含(无记录)=%s, 组内帖子数合计=%s",
+        group_name,
+        channel,
+        flag,
+        group_total,
+    )
+    if group_total == 0:
+        log.logger.info("    （本切片无数据）")
+        return
+    ratio_sum = 0.0
     for cat in categories:
         c = int(counts.get(cat, 0))
-        pct = (100.0 * c / total) if total else 0.0
-        log.logger.info("  %s: count=%s, ratio=%.4f%%", cat, c, pct)
-    cat_sum = sum(int(counts.get(cat, 0)) for cat in categories)
-    log.logger.info("  合计: count=%s (占比分母=%s)", cat_sum, total)
+        pct = 100.0 * c / group_total
+        ratio_sum += pct
+        log.logger.info("    %s: count=%s, ratio=%.4f%%", cat, c, pct)
+    log.logger.info("    本切片 count合计=%s, 占比合计=%.4f%%", group_total, ratio_sum)
 
 
 def _log_one_group_stat(stat: Dict[str, Any]):
@@ -541,146 +564,102 @@ def _log_one_group_stat(stat: Dict[str, Any]):
     )
     log.logger.info("  下发日志行数: %s", stat["delivery_rows"])
 
-    delivery = stat["delivery"]
-    log.logger.info("  --- 推荐下发 ---")
-    log.logger.info("  下发帖子记录数(展开后): %s", delivery["record_total"])
-    if delivery["record_total"] == 0:
-        log.logger.info("  无下发帖子数据")
-    else:
-        log.logger.info("  特征表无记录数: %s", delivery["no_tag_rows"])
-        _log_ratio(
-            f"{group_name} 下发【五类】无记录+生活+宗教+混合+其他",
-            delivery["by_cat_5"],
-            delivery["record_total"],
-            CATEGORIES_5,
-        )
-        _log_ratio(
-            f"{group_name} 下发【三类】生活+宗教+混合（分母=三类之和）",
-            delivery["by_cat_3"],
-            delivery["total_3"],
-            CATEGORIES_3,
-        )
-
-    real_exp = stat["real_exposure"]
-    log.logger.info("  --- 真实曝光（下发 inner join 曝光 post_oper_type=2，关联键 user_id/post_id/session_id/dt）---")
-    log.logger.info("  真实曝光记录数: %s", real_exp["record_total"])
-    if real_exp["record_total"] == 0:
-        log.logger.info("  无真实曝光数据")
-    else:
-        log.logger.info("  特征表无记录数: %s", real_exp["no_tag_rows"])
-        _log_ratio(
-            f"{group_name} 真实曝光【五类】无记录+生活+宗教+混合+其他",
-            real_exp["by_cat_5"],
-            real_exp["record_total"],
-            CATEGORIES_5,
-        )
-        _log_ratio(
-            f"{group_name} 真实曝光【三类】生活+宗教+混合（分母=三类之和）",
-            real_exp["by_cat_3"],
-            real_exp["total_3"],
-            CATEGORIES_3,
-        )
-
-    click_stat = stat["click"]
-    log.logger.info(
-        "  --- 点击（下发 inner join 行为 post_oper_type in (3,4)，关联键 user_id/post_id/session_id/dt）---"
+    channel_stats = (
+        ("delivery", "推荐下发", stat["delivery"]),
+        ("real_exposure", "真实曝光", stat["real_exposure"]),
+        ("click", "点击", stat["click"]),
     )
-    log.logger.info("  点击记录数: %s", click_stat["record_total"])
-    if click_stat["record_total"] == 0:
-        log.logger.info("  无点击数据")
-    else:
-        log.logger.info("  特征表无记录数: %s", click_stat["no_tag_rows"])
-        _log_ratio(
-            f"{group_name} 点击【五类】无记录+生活+宗教+混合+其他",
-            click_stat["by_cat_5"],
-            click_stat["record_total"],
-            CATEGORIES_5,
-        )
-        _log_ratio(
-            f"{group_name} 点击【三类】生活+宗教+混合（分母=三类之和）",
-            click_stat["by_cat_3"],
-            click_stat["total_3"],
-            CATEGORIES_3,
-        )
+    for _key, channel_label, s in channel_stats:
+        log.logger.info("  --- %s ---", channel_label)
+        log.logger.info("  记录数(展开/匹配后): %s", s["record_total"])
+        if s["record_total"] == 0:
+            log.logger.info("  无数据")
+            continue
+        log.logger.info("  特征表无记录数: %s", s["no_tag_rows"])
+        _log_slice_distribution(group_name, channel_label, True, s["by_cat_5"], CATEGORIES_5)
+        _log_slice_distribution(group_name, channel_label, False, s["by_cat_3"], CATEGORIES_3)
 
 
-def _pct_str(count: int, total: int) -> str:
-    return f"{(100.0 * count / total):.4f}" if total else "0.0000"
+EXCEL_COLUMNS = ("分组", "渠道", "是否包含(无记录)", "帖子类型", "帖子数", "占比")
 
 
-def _append_category_rows(
-    rows: List[Dict[str, str]],
+def _excel_rows_for_slice(
     group_name: str,
     channel: str,
     include_no_record: bool,
-    categories: Sequence[str],
     counts: Dict,
-    total: int,
-) -> None:
+    categories: Sequence[str],
+) -> List[Dict[str, str]]:
+    flag = "是" if include_no_record else "否"
+    group_total = _slice_group_total(counts, categories)
+    if group_total == 0:
+        return []
+    rows = []
     for cat in categories:
         c = int(counts.get(cat, 0))
+        pct = 100.0 * c / group_total
         rows.append(
             {
                 "分组": group_name,
                 "渠道": channel,
+                "是否包含(无记录)": flag,
                 "帖子类型": cat,
-                "是否包含(无记录)": "是" if include_no_record else "否",
                 "帖子数": str(c),
-                "占比": _pct_str(c, total),
+                "占比": f"{pct:.4f}",
             }
         )
+    return rows
 
 
-def _build_distribution_table_rows(summary: Dict[str, Any]) -> List[Dict[str, str]]:
-    """帖子分发分布：对照组/实验组 × 下发/曝光/点击。"""
-    rows: List[Dict[str, str]] = []
+def _print_excel_table(title: str, all_rows: List[Dict[str, str]]) -> None:
+    log.logger.info("")
+    log.logger.info("=" * 60)
+    log.logger.info("%s（Tab 分隔；占比分母=同组内帖子数合计，按分组+渠道+是否包含无记录切片）", title)
+    log.logger.info("=" * 60)
+    if not all_rows:
+        log.logger.info("（无数据）")
+        return
+    log.logger.info("\t".join(EXCEL_COLUMNS))
+    for row in all_rows:
+        log.logger.info("\t".join(row[c] for c in EXCEL_COLUMNS))
+
+
+def _print_distribution_excel_tables(summary: Dict[str, Any]) -> None:
     agg_names = {GROUP_CONTROL, GROUP_EXPERIMENT}
+    all_rows: List[Dict[str, str]] = []
     for stat in summary["stats"]:
         if stat["group_name"] not in agg_names:
             continue
         group_name = stat["group_name"]
         for channel_key, channel_label in STAT_CHANNELS:
             s = stat[channel_key]
-            _append_category_rows(
-                rows, group_name, channel_label, True, CATEGORIES_5, s["by_cat_5"], s["record_total"]
+            if s["record_total"] == 0:
+                continue
+            all_rows.extend(
+                _excel_rows_for_slice(group_name, channel_label, True, s["by_cat_5"], CATEGORIES_5)
             )
-            _append_category_rows(
-                rows, group_name, channel_label, False, CATEGORIES_3, s["by_cat_3"], s["total_3"]
+            all_rows.extend(
+                _excel_rows_for_slice(group_name, channel_label, False, s["by_cat_3"], CATEGORIES_3)
             )
-    return rows
+    _print_excel_table("表1：帖子分发分布", all_rows)
 
 
-def _build_feature_table_rows(summary: Dict[str, Any]) -> List[Dict[str, str]]:
-    """业务库帖子分布：ummah_post_feature。"""
-    rows: List[Dict[str, str]] = []
+def _print_feature_excel_table(summary: Dict[str, Any]) -> None:
     ft = summary.get("feature_table_stat")
     if not ft or ft["record_total"] == 0:
-        return rows
-    _append_category_rows(
-        rows, "ummah_post_feature", "业务库", True, CATEGORIES_5, ft["by_cat_5"], ft["record_total"]
-    )
-    _append_category_rows(
-        rows, "ummah_post_feature", "业务库", False, CATEGORIES_3, ft["by_cat_3"], ft["total_3"]
-    )
-    return rows
+        _print_excel_table("表2：业务库帖子分布", [])
+        return
+    group_name = "ummah_post_feature"
+    channel = "业务库"
+    all_rows: List[Dict[str, str]] = []
+    all_rows.extend(_excel_rows_for_slice(group_name, channel, True, ft["by_cat_5"], CATEGORIES_5))
+    all_rows.extend(_excel_rows_for_slice(group_name, channel, False, ft["by_cat_3"], CATEGORIES_3))
+    _print_excel_table("表2：业务库帖子分布", all_rows)
 
 
 def _print_excel_tables(summary: Dict[str, Any]) -> None:
-    columns = ["分组", "渠道", "帖子类型", "是否包含(无记录)", "帖子数", "占比"]
-    tables = (
-        ("帖子分发分布", _build_distribution_table_rows(summary)),
-        ("业务库帖子分布", _build_feature_table_rows(summary)),
-    )
-    log.logger.info("")
-    log.logger.info("=" * 60)
-    log.logger.info("Excel 粘贴表（Tab 分隔，复制下方行到 Excel）")
-    log.logger.info("=" * 60)
-    for title, rows in tables:
-        log.logger.info("")
-        log.logger.info("【%s】", title)
-        log.logger.info("\t".join(columns))
-        for row in rows:
-            log.logger.info("\t".join(row[c] for c in columns))
+    _print_distribution_excel_tables(summary)
+    _print_feature_excel_table(summary)
 
 
 def _log_conclusion(summary: Dict[str, Any]):
@@ -785,12 +764,21 @@ def _stat_posts_category(df_posts, df_tags, classify_udf, label: str) -> Dict[st
     no_tag_rows = df_joined.filter(F.col("post_category") == POST_CATEGORY_NO_RECORD).count()
     by_cat_5 = _count_by_category(df_joined, "post_category")
     by_cat_3 = {cat: int(by_cat_5.get(cat, 0)) for cat in CATEGORIES_3}
-    total_3 = sum(by_cat_3.values())
+    total_3 = _slice_group_total(by_cat_3, CATEGORIES_3)
+    total_5 = _slice_group_total(by_cat_5, CATEGORIES_5)
+    if total_5 != record_total:
+        log.logger.warning(
+            "[spark] %s 五类合计=%s 与记录数=%s 不一致",
+            label,
+            total_5,
+            record_total,
+        )
     log.logger.info(
-        "[spark] %s 分类完成, records=%s, 无记录=%s, 三类合计(分母)=%s",
+        "[spark] %s 分类完成, records=%s, 无记录=%s, 五类合计=%s, 三类合计=%s",
         label,
         record_total,
         no_tag_rows,
+        total_5,
         total_3,
     )
     return {
