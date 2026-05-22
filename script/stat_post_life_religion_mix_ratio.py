@@ -276,6 +276,71 @@ def _delivery_to_post_ids_df(df_delivery, extract_udf):
     return df_posts, post_total
 
 
+def _category_for_feature_tags(recommended_tags: Any, tag_ratio_threshold: float) -> str:
+    """ummah_post_feature 表单行：无/空标签为无记录，否则按占比阈值分类。"""
+    if recommended_tags is None:
+        return POST_CATEGORY_NO_RECORD
+    s = str(recommended_tags).strip()
+    if not s or s.lower() == "nan":
+        return POST_CATEGORY_NO_RECORD
+    return classify_post_category(s, tag_ratio_threshold)
+
+
+def _stat_ummah_post_feature_table(limit: Optional[int], tag_ratio_threshold: float) -> Dict[str, Any]:
+    """统计 muslim_recommend.ummah_post_feature 库中帖子四类/三类分布（按 post_id 去重）。"""
+    limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
+    sql = f"""
+        SELECT
+            CAST(id AS CHAR) AS post_id,
+            recommended_tags
+        FROM muslim_recommend.ummah_post_feature{limit_clause}
+    """.strip()
+    mysql_props = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml")).mysql
+    conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
+    try:
+        pdf = to_pandas_with_chunks(sql, conn=conn, chunk_size=20000)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    if pdf is None or pdf.shape[0] == 0:
+        log.logger.warning("ummah_post_feature table is empty")
+        return {
+            "record_total": 0,
+            "no_tag_rows": 0,
+            "total_3": 0,
+            "by_cat_4": {},
+            "by_cat_3": {},
+        }
+
+    pdf = pdf.drop_duplicates(subset=["post_id"], keep="first")
+    by_cat_4 = {cat: 0 for cat in CATEGORIES_4}
+    for _, row in pdf.iterrows():
+        cat = _category_for_feature_tags(row["recommended_tags"], tag_ratio_threshold)
+        by_cat_4[cat] = by_cat_4.get(cat, 0) + 1
+
+    record_total = int(pdf.shape[0])
+    no_tag_rows = int(by_cat_4.get(POST_CATEGORY_NO_RECORD, 0))
+    by_cat_3 = {cat: int(by_cat_4.get(cat, 0)) for cat in CATEGORIES_3}
+    total_3 = sum(by_cat_3.values())
+    log.logger.info(
+        "ummah_post_feature table stat done: posts=%s%s, no_tag=%s, tagged_3sum=%s",
+        record_total,
+        f", limit={limit}" if limit is not None else "",
+        no_tag_rows,
+        total_3,
+    )
+    return {
+        "record_total": record_total,
+        "no_tag_rows": no_tag_rows,
+        "total_3": total_3,
+        "by_cat_4": by_cat_4,
+        "by_cat_3": by_cat_3,
+    }
+
+
 def _load_post_tags_df(spark, limit: Optional[int] = None):
     limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
     sql = f"""
@@ -361,6 +426,30 @@ def _log_conclusion(summary: Dict[str, Any]):
             stat["total_3"],
             CATEGORIES_3,
         )
+
+    ft = summary.get("feature_table_stat")
+    if ft is not None:
+        log.logger.info("")
+        log.logger.info("---------- 库表 muslim_recommend.ummah_post_feature ----------")
+        if summary["limit"] is not None:
+            log.logger.info("  (受 --limit 限制，仅为库表前 N 行帖子样本)")
+        log.logger.info("  帖子数(按 post_id 去重): %s", ft["record_total"])
+        if ft["record_total"] == 0:
+            log.logger.info("  无数据")
+        else:
+            log.logger.info("  无标签记录数: %s", ft["no_tag_rows"])
+            _log_ratio(
+                "ummah_post_feature 【四类】无记录+生活+宗教+混合",
+                ft["by_cat_4"],
+                ft["record_total"],
+                CATEGORIES_4,
+            )
+            _log_ratio(
+                "ummah_post_feature 【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+                ft["by_cat_3"],
+                ft["total_3"],
+                CATEGORIES_3,
+            )
 
     log.logger.info("")
     log.logger.info("=" * 60)
@@ -495,6 +584,7 @@ def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
         spark.stop()
         log.logger.info("[spark] spark session stopped")
 
+    summary["feature_table_stat"] = _stat_ummah_post_feature_table(limit, tag_ratio_threshold)
     _log_conclusion(summary)
 
 
