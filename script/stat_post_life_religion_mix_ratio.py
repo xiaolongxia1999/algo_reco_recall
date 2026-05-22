@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-统计推荐下发日志中，下发帖子的生活/宗教/混合/无记录占比。
+统计推荐下发日志、真实曝光中帖子的生活/宗教/混合/无记录占比。
 
 数据源：
-- Doris：ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode（用户社区模块推荐下发日志表）
+- Doris 下发：ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode
+- Doris 曝光：ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode（post_oper_type=2）
 - MySQL：muslim_recommend.ummah_post_feature（recommended_tags，逗号分隔）
+
+真实曝光：下发记录按 user_id、post_id、session_id、dt 与曝光日志内关联，仅保留能关联上的记录。
 
 分组（按实验策略 response_strategyflag 筛选，name 为推荐入口不参与分组）：
 - 对照组：response_strategyflag in (post-new, post-old)，response_sessionid 非空，scenario=post_recommend
@@ -14,8 +17,8 @@
 每行 response_data 为一页下发结果（JSON 数组），解析 Map.id 得到帖子 post_id。
 
 输出（Spark 结束后打印）：
-- 四类占比：分母=全部下发帖子记录（含无记录）
-- 三类占比：分母=生活+宗教+混合帖数量之和（不含无记录及其他）
+- 对照组/实验组：下发帖子、真实曝光帖子 各自的四类/三类占比
+- ummah_post_feature 库表四类/三类占比
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
@@ -129,7 +132,9 @@ GROUP_CONFIG: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
 )
 
 DORIS_DELIVERY_TABLE = "ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode"
+DORIS_EXPOSURE_TABLE = "ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode"
 SCENARIO_POST_RECOMMEND = "post_recommend"
+POST_OPER_EXPOSURE = 2
 
 
 def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
@@ -237,6 +242,9 @@ def _load_delivery_log_df(
     limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
     sql = f"""
         SELECT
+            CAST(userid AS BIGINT) AS user_id,
+            TRIM(CAST(response_sessionid AS STRING)) AS session_id,
+            CAST(dt AS STRING) AS dt,
             response_strategyflag,
             response_data
         FROM {DORIS_DELIVERY_TABLE}
@@ -259,7 +267,8 @@ def _load_delivery_log_df(
     return doris_helper.doris_jdbc_read(sql, is_table=False, database=doris_helper.props["database"])
 
 
-def _delivery_to_post_ids_df(df_delivery, extract_udf):
+def _delivery_to_delivered_posts_df(df_delivery, extract_udf):
+    """展开下发结果，保留与曝光关联所需的 user_id/post_id/session_id/dt。"""
     delivery_rows = df_delivery.count()
     log.logger.info("[spark] delivery log rows=%s", delivery_rows)
     if delivery_rows == 0:
@@ -267,13 +276,67 @@ def _delivery_to_post_ids_df(df_delivery, extract_udf):
 
     df_posts = (
         df_delivery.withColumn("post_ids", extract_udf(F.col("response_data")))
-        .select(F.explode("post_ids").alias("post_id"))
-        .filter(F.col("post_id").isNotNull() & (F.trim(F.col("post_id")) != ""))
-        .select(F.trim(F.col("post_id")).alias("post_id"))
+        .select(
+            F.col("user_id"),
+            F.col("session_id"),
+            F.col("dt"),
+            F.explode("post_ids").alias("post_id"),
+        )
+        .filter(
+            F.col("post_id").isNotNull()
+            & (F.trim(F.col("post_id")) != "")
+            & F.col("user_id").isNotNull()
+            & F.col("session_id").isNotNull()
+            & (F.trim(F.col("session_id")) != "")
+        )
+        .select(
+            F.col("user_id"),
+            F.trim(F.col("post_id")).alias("post_id"),
+            F.trim(F.col("session_id")).alias("session_id"),
+            F.col("dt"),
+        )
     )
     post_total = df_posts.count()
-    log.logger.info("[spark] exploded post_id rows=%s (from delivery rows=%s)", post_total, delivery_rows)
-    return df_posts, post_total
+    log.logger.info("[spark] exploded delivered posts=%s (from delivery rows=%s)", post_total, delivery_rows)
+    return df_posts, delivery_rows
+
+
+def _load_exposure_df(doris_helper: DorisHelper, dt: str):
+    sql = f"""
+        SELECT
+            CAST(user_id AS BIGINT) AS user_id,
+            TRIM(CAST(post_id AS STRING)) AS post_id,
+            TRIM(CAST(session_id AS STRING)) AS session_id,
+            CAST(dt AS STRING) AS dt
+        FROM {DORIS_EXPOSURE_TABLE}
+        WHERE dt = '{dt}'
+          AND post_oper_type = {POST_OPER_EXPOSURE}
+          AND user_id IS NOT NULL
+          AND post_id IS NOT NULL
+          AND TRIM(CAST(post_id AS STRING)) <> ''
+          AND session_id IS NOT NULL
+          AND TRIM(CAST(session_id AS STRING)) <> ''
+    """.strip()
+    log.logger.info("load exposure log from doris, post_oper_type=2, dt=%s", dt)
+    df_expo = doris_helper.doris_jdbc_read(sql, is_table=False, database=doris_helper.props["database"])
+    expo_rows = df_expo.count()
+    log.logger.info("[spark] exposure log rows=%s", expo_rows)
+    return df_expo
+
+
+def _join_real_exposure(df_delivered, df_exposure, group_name: str):
+    """下发记录 inner join 曝光，剔除无曝光匹配的行。"""
+    delivered_cnt = df_delivered.count()
+    df_real = df_delivered.join(df_exposure, on=["user_id", "post_id", "session_id", "dt"], how="inner")
+    real_cnt = df_real.count()
+    log.logger.info(
+        "[spark] %s real exposure: delivered_posts=%s, matched=%s, match_rate=%.4f%%",
+        group_name,
+        delivered_cnt,
+        real_cnt,
+        (100.0 * real_cnt / delivered_cnt) if delivered_cnt else 0.0,
+    )
+    return df_real, real_cnt
 
 
 def _category_for_feature_tags(recommended_tags: Any, tag_ratio_threshold: float) -> str:
@@ -409,23 +472,46 @@ def _log_conclusion(summary: Dict[str, Any]):
             SCENARIO_POST_RECOMMEND,
         )
         log.logger.info("  下发日志行数: %s", stat["delivery_rows"])
-        log.logger.info("  下发帖子记录数(展开后): %s", stat["record_total"])
-        if stat["record_total"] == 0:
+
+        delivery = stat["delivery"]
+        log.logger.info("  --- 推荐下发 ---")
+        log.logger.info("  下发帖子记录数(展开后): %s", delivery["record_total"])
+        if delivery["record_total"] == 0:
             log.logger.info("  无下发帖子数据")
-            continue
-        log.logger.info("  特征表无记录数: %s", stat["no_tag_rows"])
-        _log_ratio(
-            f"{group_name} 【四类】无记录+生活+宗教+混合",
-            stat["by_cat_4"],
-            stat["record_total"],
-            CATEGORIES_4,
-        )
-        _log_ratio(
-            f"{group_name} 【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
-            stat["by_cat_3"],
-            stat["total_3"],
-            CATEGORIES_3,
-        )
+        else:
+            log.logger.info("  特征表无记录数: %s", delivery["no_tag_rows"])
+            _log_ratio(
+                f"{group_name} 下发【四类】无记录+生活+宗教+混合",
+                delivery["by_cat_4"],
+                delivery["record_total"],
+                CATEGORIES_4,
+            )
+            _log_ratio(
+                f"{group_name} 下发【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+                delivery["by_cat_3"],
+                delivery["total_3"],
+                CATEGORIES_3,
+            )
+
+        real_exp = stat["real_exposure"]
+        log.logger.info("  --- 真实曝光（下发 inner join 曝光 post_oper_type=2，关联键 user_id/post_id/session_id/dt）---")
+        log.logger.info("  真实曝光记录数: %s", real_exp["record_total"])
+        if real_exp["record_total"] == 0:
+            log.logger.info("  无真实曝光数据")
+        else:
+            log.logger.info("  特征表无记录数: %s", real_exp["no_tag_rows"])
+            _log_ratio(
+                f"{group_name} 真实曝光【四类】无记录+生活+宗教+混合",
+                real_exp["by_cat_4"],
+                real_exp["record_total"],
+                CATEGORIES_4,
+            )
+            _log_ratio(
+                f"{group_name} 真实曝光【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+                real_exp["by_cat_3"],
+                real_exp["total_3"],
+                CATEGORIES_3,
+            )
 
     ft = summary.get("feature_table_stat")
     if ft is not None:
@@ -461,35 +547,24 @@ def _count_by_category(df, group_col: str):
     return {r[group_col]: r["count"] for r in df.groupBy(group_col).count().collect()}
 
 
-def _stat_for_group(
-    df_posts,
-    df_tags,
-    classify_udf,
-    group_name: str,
-    strategy_flags: Sequence[str],
-    delivery_rows: int,
-) -> Dict[str, Any]:
+def _empty_category_stat() -> Dict[str, Any]:
+    return {
+        "record_total": 0,
+        "no_tag_rows": 0,
+        "total_3": 0,
+        "by_cat_4": {},
+        "by_cat_3": {},
+    }
+
+
+def _stat_posts_category(df_posts, df_tags, classify_udf, label: str) -> Dict[str, Any]:
     record_total = df_posts.count() if df_posts is not None else 0
-    log.logger.info(
-        "[spark] %s: delivery_rows=%s, post_record_rows=%s",
-        group_name,
-        delivery_rows,
-        record_total,
-    )
     if record_total == 0:
-        return {
-            "group_name": group_name,
-            "strategy_flags": list(strategy_flags),
-            "delivery_rows": delivery_rows,
-            "record_total": 0,
-            "no_tag_rows": 0,
-            "total_3": 0,
-            "by_cat_4": {},
-            "by_cat_3": {},
-        }
+        return _empty_category_stat()
 
     df_joined = (
-        df_posts.join(df_tags, on="post_id", how="left")
+        df_posts.select("post_id")
+        .join(df_tags, on="post_id", how="left")
         .withColumn(
             "post_category",
             F.when(F.col("recommended_tags").isNull(), F.lit(POST_CATEGORY_NO_RECORD)).otherwise(
@@ -501,8 +576,8 @@ def _stat_for_group(
     joined_total = df_joined.count()
     if joined_total != record_total:
         log.logger.warning(
-            "[spark] %s join 后行数=%s 与展开帖子数=%s 不一致，请检查标签表 post_id 是否重复",
-            group_name,
+            "[spark] %s join 后行数=%s 与记录数=%s 不一致，请检查标签表 post_id 是否重复",
+            label,
             joined_total,
             record_total,
         )
@@ -512,28 +587,53 @@ def _stat_for_group(
     by_cat_4 = _count_by_category(df_joined, "post_category")
     by_cat_3 = {cat: int(by_cat_4.get(cat, 0)) for cat in CATEGORIES_3}
     total_3 = sum(by_cat_3.values())
-    if total_3 != record_total - no_tag_rows:
-        log.logger.warning(
-            "[spark] %s 三类合计=%s 与(总记录-无记录)=%s 不一致",
-            group_name,
-            total_3,
-            record_total - no_tag_rows,
-        )
     log.logger.info(
-        "[spark] %s 分类完成, 无记录=%s, 三类合计(分母)=%s",
-        group_name,
+        "[spark] %s 分类完成, records=%s, 无记录=%s, 三类合计(分母)=%s",
+        label,
+        record_total,
         no_tag_rows,
         total_3,
     )
     return {
-        "group_name": group_name,
-        "strategy_flags": list(strategy_flags),
-        "delivery_rows": delivery_rows,
         "record_total": record_total,
         "no_tag_rows": no_tag_rows,
         "total_3": total_3,
         "by_cat_4": by_cat_4,
         "by_cat_3": by_cat_3,
+    }
+
+
+def _stat_for_group(
+    df_delivered,
+    df_exposure,
+    df_tags,
+    classify_udf,
+    group_name: str,
+    strategy_flags: Sequence[str],
+    delivery_rows: int,
+) -> Dict[str, Any]:
+    if df_delivered is None:
+        return {
+            "group_name": group_name,
+            "strategy_flags": list(strategy_flags),
+            "delivery_rows": delivery_rows,
+            "delivery": _empty_category_stat(),
+            "real_exposure": _empty_category_stat(),
+        }
+
+    delivery_stat = _stat_posts_category(
+        df_delivered, df_tags, classify_udf, f"{group_name} 下发"
+    )
+    df_real, _real_cnt = _join_real_exposure(df_delivered, df_exposure, group_name)
+    real_stat = _stat_posts_category(
+        df_real, df_tags, classify_udf, f"{group_name} 真实曝光"
+    )
+    return {
+        "group_name": group_name,
+        "strategy_flags": list(strategy_flags),
+        "delivery_rows": delivery_rows,
+        "delivery": delivery_stat,
+        "real_exposure": real_stat,
     }
 
 
@@ -559,16 +659,21 @@ def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
             tag_ratio_threshold,
         )
 
+        df_exposure = _load_exposure_df(doris_helper, dt)
+
         for group_name, strategy_flags in GROUP_CONFIG:
             df_delivery = _load_delivery_log_df(doris_helper, dt, strategy_flags, limit=limit)
-            df_posts, delivery_rows = _delivery_to_post_ids_df(df_delivery, extract_udf)
-            if df_posts is None:
-                summary["stats"].append(
-                    _stat_for_group(None, df_tags, classify_udf, group_name, strategy_flags, delivery_rows=0)
-                )
-                continue
+            df_delivered, delivery_rows = _delivery_to_delivered_posts_df(df_delivery, extract_udf)
             summary["stats"].append(
-                _stat_for_group(df_posts, df_tags, classify_udf, group_name, strategy_flags, delivery_rows)
+                _stat_for_group(
+                    df_delivered,
+                    df_exposure,
+                    df_tags,
+                    classify_udf,
+                    group_name,
+                    strategy_flags,
+                    delivery_rows,
+                )
             )
 
         sample = df_tags.limit(3).collect()
