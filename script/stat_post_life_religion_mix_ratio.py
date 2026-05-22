@@ -272,8 +272,9 @@ def _parse_args():
 
 def main():
     args = _parse_args()
+    log_path = osp.join(PathConfig.LOG_DIR, "stat_post_life_religion_mix_ratio")
     os.makedirs(PathConfig.LOG_DIR, exist_ok=True)
-    log.init_logger("script", filename="stat_post_life_religion_mix_ratio")
+    log.init_logger("script", filename=log_path)
     log.logger.info("start stat_post_life_religion_mix_ratio, dt=%s", args.dt)
     log.logger.info("life_tags=%s, religious_tags=%s", len(LIFE_TAGS), len(RELIGIOUS_TAGS))
     run(args.dt)

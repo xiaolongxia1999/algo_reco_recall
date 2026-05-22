@@ -38,7 +38,9 @@ def init_logger(scene, filename=None, use_tf=False):
     if filename is None:
         hdlrs = [str_hdlr]
     else:
-        os.makedirs(osp.dirname(filename), exist_ok=True)
+        log_dir = osp.dirname(filename)
+        if log_dir:
+            os.makedirs(log_dir, exist_ok=True)
         file_hdlr = logging.FileHandler(filename, mode='a')
         file_hdlr.setLevel(logging.DEBUG)
         file_hdlr.setFormatter(formatter)
