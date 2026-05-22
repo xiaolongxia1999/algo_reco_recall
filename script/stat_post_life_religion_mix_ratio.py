@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-统计推荐下发日志、真实曝光中帖子的生活/宗教/混合/无记录占比。
+统计推荐下发、真实曝光、点击中帖子的生活/宗教/混合/其他/无记录占比。
 
 数据源：
 - Doris 下发：ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode
-- Doris 曝光：ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode（post_oper_type=2）
+- Doris 行为：ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
+  - 曝光 post_oper_type=2
+  - 点击 post_oper_type in (3, 4)
 - MySQL：muslim_recommend.ummah_post_feature（recommended_tags，逗号分隔）
 
-真实曝光：下发记录按 user_id、post_id、session_id、dt 与曝光日志内关联，仅保留能关联上的记录。
+下发关联行为：按 user_id、post_id、session_id、dt 与行为日志 inner join，仅保留能关联上的记录。
 
 分组（按 response_strategyflag 筛选）：
 - 汇总：对照组(post-new+post-old)、实验组(post-new-b+post-old-b)
@@ -21,8 +23,8 @@ MySQL 标签缓存：data/ummah_post_feature_cache/，有缓存则下次直接�
 输出（Spark 结束后打印）：
 - 汇总：对照组、实验组
 - 明细：post-new、post-new-b、post-old、post-old-b
-- 各组均含：下发、真实曝光 的四类/三类占比
-- ummah_post_feature 库表四类/三类占比
+- 各组均含：下发、真实曝光、点击 的五类/三类占比（不展示四类）
+- ummah_post_feature 库表五类/三类占比
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
@@ -126,7 +128,16 @@ POST_CATEGORY_NO_RECORD = "无记录"
 POST_CATEGORY_LIFE = "生活帖"
 POST_CATEGORY_RELIGIOUS = "宗教帖"
 POST_CATEGORY_MIXED = "混合帖"
-CATEGORIES_4 = (POST_CATEGORY_NO_RECORD, POST_CATEGORY_LIFE, POST_CATEGORY_RELIGIOUS, POST_CATEGORY_MIXED)
+POST_CATEGORY_OTHER = "其他类"
+# 五类（分母=全部记录）：无记录+生活+宗教+混合+其他
+CATEGORIES_5 = (
+    POST_CATEGORY_NO_RECORD,
+    POST_CATEGORY_LIFE,
+    POST_CATEGORY_RELIGIOUS,
+    POST_CATEGORY_MIXED,
+    POST_CATEGORY_OTHER,
+)
+# 三类（分母=生活+宗教+混合之和，不含无记录、其他类）
 CATEGORIES_3 = (POST_CATEGORY_LIFE, POST_CATEGORY_RELIGIOUS, POST_CATEGORY_MIXED)
 
 GROUP_CONTROL = "对照组"
@@ -151,6 +162,14 @@ DORIS_DELIVERY_TABLE = "ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode"
 DORIS_EXPOSURE_TABLE = "ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode"
 SCENARIO_POST_RECOMMEND = "post_recommend"
 POST_OPER_EXPOSURE = 2
+POST_OPER_CLICK_TYPES = (3, 4)  # 3=浏览帖子详情, 4=浏览图片详情
+
+# 统计渠道：(结果字段名, 日志展示名)
+STAT_CHANNELS = (
+    ("delivery", "推荐下发"),
+    ("real_exposure", "真实曝光"),
+    ("click", "点击"),
+)
 
 
 def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
@@ -165,30 +184,32 @@ def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
 
 def _classify_by_tag_ratio(tags: List[str], tag_ratio_threshold: float) -> str:
     """
-    按标签占比归类（有标签帖子）：
-    - 生活帖：生活类标签数 / 标签总数 >= 阈值
-    - 宗教帖：宗教类标签数 / 标签总数 >= 阈值
-    - 混合帖：其余（含两类均未达阈值、或两类同时达阈值）
-    阈值为 1.0 时等价于旧规则（生活/宗教类标签占比需 100%）。
+    有标签帖子归类：
+    - 其他类：含生活/宗教以外标签
+    - 混合帖：同时含生活类与宗教类标签，且不含其他类标签
+    - 生活帖 / 宗教帖：仅含对应类标签且占比 >= 阈值
+    - 其余有标签但未达上述条件 -> 其他类
     """
     if not tags:
+        return POST_CATEGORY_OTHER
+
+    has_other_tag = any(t not in LIFE_TAGS and t not in RELIGIOUS_TAGS for t in tags)
+    if has_other_tag:
+        return POST_CATEGORY_OTHER
+
+    has_life_tag = any(t in LIFE_TAGS for t in tags)
+    has_rel_tag = any(t in RELIGIOUS_TAGS for t in tags)
+    if has_life_tag and has_rel_tag:
         return POST_CATEGORY_MIXED
 
     n = len(tags)
-    life_cnt = sum(1 for t in tags if t in LIFE_TAGS)
-    rel_cnt = sum(1 for t in tags if t in RELIGIOUS_TAGS)
-    life_ratio = life_cnt / n
-    rel_ratio = rel_cnt / n
-
-    is_life = life_ratio >= tag_ratio_threshold
-    is_rel = rel_ratio >= tag_ratio_threshold
-    if is_life and is_rel:
-        return POST_CATEGORY_MIXED
-    if is_life:
+    life_ratio = sum(1 for t in tags if t in LIFE_TAGS) / n
+    rel_ratio = sum(1 for t in tags if t in RELIGIOUS_TAGS) / n
+    if life_ratio >= tag_ratio_threshold:
         return POST_CATEGORY_LIFE
-    if is_rel:
+    if rel_ratio >= tag_ratio_threshold:
         return POST_CATEGORY_RELIGIOUS
-    return POST_CATEGORY_MIXED
+    return POST_CATEGORY_OTHER
 
 
 def classify_post_category(recommended_tags: Optional[str], tag_ratio_threshold: float = 1.0) -> str:
@@ -203,21 +224,19 @@ def _build_classify_udf(tag_ratio_threshold: float):
     def _classify(recommended_tags: Optional[str]) -> str:
         tags = _parse_tags(recommended_tags)
         if not tags:
+            return POST_CATEGORY_OTHER
+        if any(t not in life_bc and t not in religious_bc for t in tags):
+            return POST_CATEGORY_OTHER
+        if any(t in life_bc for t in tags) and any(t in religious_bc for t in tags):
             return POST_CATEGORY_MIXED
         n = len(tags)
-        life_cnt = sum(1 for t in tags if t in life_bc)
-        rel_cnt = sum(1 for t in tags if t in religious_bc)
-        life_ratio = life_cnt / n
-        rel_ratio = rel_cnt / n
-        is_life = life_ratio >= threshold
-        is_rel = rel_ratio >= threshold
-        if is_life and is_rel:
-            return POST_CATEGORY_MIXED
-        if is_life:
+        life_ratio = sum(1 for t in tags if t in life_bc) / n
+        rel_ratio = sum(1 for t in tags if t in religious_bc) / n
+        if life_ratio >= threshold:
             return POST_CATEGORY_LIFE
-        if is_rel:
+        if rel_ratio >= threshold:
             return POST_CATEGORY_RELIGIOUS
-        return POST_CATEGORY_MIXED
+        return POST_CATEGORY_OTHER
 
     return F.udf(_classify, T.StringType())
 
@@ -317,7 +336,8 @@ def _delivery_to_delivered_posts_df(df_delivery, extract_udf):
     return df_posts, delivery_rows
 
 
-def _load_exposure_df(doris_helper: DorisHelper, dt: str):
+def _load_post_oper_df(doris_helper: DorisHelper, dt: str, oper_types: Sequence[int], log_label: str):
+    oper_in = ", ".join(str(int(x)) for x in oper_types)
     sql = f"""
         SELECT
             CAST(user_id AS BIGINT) AS user_id,
@@ -326,33 +346,41 @@ def _load_exposure_df(doris_helper: DorisHelper, dt: str):
             CAST(dt AS STRING) AS dt
         FROM {DORIS_EXPOSURE_TABLE}
         WHERE dt = '{dt}'
-          AND post_oper_type = {POST_OPER_EXPOSURE}
+          AND post_oper_type IN ({oper_in})
           AND user_id IS NOT NULL
           AND post_id IS NOT NULL
           AND TRIM(CAST(post_id AS STRING)) <> ''
           AND session_id IS NOT NULL
           AND TRIM(CAST(session_id AS STRING)) <> ''
     """.strip()
-    log.logger.info("load exposure log from doris, post_oper_type=2, dt=%s", dt)
-    df_expo = doris_helper.doris_jdbc_read(sql, is_table=False, database=doris_helper.props["database"])
-    expo_rows = df_expo.count()
-    log.logger.info("[spark] exposure log rows=%s", expo_rows)
-    return df_expo
+    log.logger.info("load %s from doris, post_oper_type in (%s), dt=%s", log_label, oper_in, dt)
+    df_oper = doris_helper.doris_jdbc_read(sql, is_table=False, database=doris_helper.props["database"])
+    log.logger.info("[spark] %s log rows=%s", log_label, df_oper.count())
+    return df_oper
 
 
-def _join_real_exposure(df_delivered, df_exposure, group_name: str):
-    """下发记录 inner join 曝光，剔除无曝光匹配的行。"""
+def _load_exposure_df(doris_helper: DorisHelper, dt: str):
+    return _load_post_oper_df(doris_helper, dt, (POST_OPER_EXPOSURE,), "exposure")
+
+
+def _load_click_df(doris_helper: DorisHelper, dt: str):
+    return _load_post_oper_df(doris_helper, dt, POST_OPER_CLICK_TYPES, "click")
+
+
+def _join_delivered_behavior(df_delivered, df_behavior, group_name: str, behavior_label: str):
+    """下发记录 inner join 行为日志（曝光/点击等）。"""
     delivered_cnt = df_delivered.count()
-    df_real = df_delivered.join(df_exposure, on=["user_id", "post_id", "session_id", "dt"], how="inner")
-    real_cnt = df_real.count()
+    df_joined = df_delivered.join(df_behavior, on=["user_id", "post_id", "session_id", "dt"], how="inner")
+    matched_cnt = df_joined.count()
     log.logger.info(
-        "[spark] %s real exposure: delivered_posts=%s, matched=%s, match_rate=%.4f%%",
+        "[spark] %s %s: delivered_posts=%s, matched=%s, match_rate=%.4f%%",
         group_name,
+        behavior_label,
         delivered_cnt,
-        real_cnt,
-        (100.0 * real_cnt / delivered_cnt) if delivered_cnt else 0.0,
+        matched_cnt,
+        (100.0 * matched_cnt / delivered_cnt) if delivered_cnt else 0.0,
     )
-    return df_real, real_cnt
+    return df_joined, matched_cnt
 
 
 def _post_feature_cache_paths(limit: Optional[int]) -> Tuple[str, str]:
@@ -436,7 +464,7 @@ def _category_for_feature_tags(recommended_tags: Any, tag_ratio_threshold: float
 def _stat_ummah_post_feature_table(
     limit: Optional[int], tag_ratio_threshold: float, refresh_cache: bool = False
 ) -> Dict[str, Any]:
-    """统计 muslim_recommend.ummah_post_feature 库中帖子四类/三类分布（按 post_id 去重）。"""
+    """统计 muslim_recommend.ummah_post_feature 库中帖子分布（按 post_id 去重）。"""
     try:
         pdf = _fetch_ummah_post_feature_pdf(limit, refresh_cache=refresh_cache)
     except SystemExit:
@@ -445,19 +473,19 @@ def _stat_ummah_post_feature_table(
             "record_total": 0,
             "no_tag_rows": 0,
             "total_3": 0,
-            "by_cat_4": {},
+            "by_cat_5": {},
             "by_cat_3": {},
         }
 
     pdf = pdf.drop_duplicates(subset=["post_id"], keep="first")
-    by_cat_4 = {cat: 0 for cat in CATEGORIES_4}
+    by_cat_5 = {cat: 0 for cat in CATEGORIES_5}
     for _, row in pdf.iterrows():
         cat = _category_for_feature_tags(row["recommended_tags"], tag_ratio_threshold)
-        by_cat_4[cat] = by_cat_4.get(cat, 0) + 1
+        by_cat_5[cat] = by_cat_5.get(cat, 0) + 1
 
     record_total = int(pdf.shape[0])
-    no_tag_rows = int(by_cat_4.get(POST_CATEGORY_NO_RECORD, 0))
-    by_cat_3 = {cat: int(by_cat_4.get(cat, 0)) for cat in CATEGORIES_3}
+    no_tag_rows = int(by_cat_5.get(POST_CATEGORY_NO_RECORD, 0))
+    by_cat_3 = {cat: int(by_cat_5.get(cat, 0)) for cat in CATEGORIES_3}
     total_3 = sum(by_cat_3.values())
     log.logger.info(
         "ummah_post_feature table stat done: posts=%s%s, no_tag=%s, tagged_3sum=%s",
@@ -470,7 +498,7 @@ def _stat_ummah_post_feature_table(
         "record_total": record_total,
         "no_tag_rows": no_tag_rows,
         "total_3": total_3,
-        "by_cat_4": by_cat_4,
+        "by_cat_5": by_cat_5,
         "by_cat_3": by_cat_3,
     }
 
@@ -521,13 +549,13 @@ def _log_one_group_stat(stat: Dict[str, Any]):
     else:
         log.logger.info("  特征表无记录数: %s", delivery["no_tag_rows"])
         _log_ratio(
-            f"{group_name} 下发【四类】无记录+生活+宗教+混合",
-            delivery["by_cat_4"],
+            f"{group_name} 下发【五类】无记录+生活+宗教+混合+其他",
+            delivery["by_cat_5"],
             delivery["record_total"],
-            CATEGORIES_4,
+            CATEGORIES_5,
         )
         _log_ratio(
-            f"{group_name} 下发【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+            f"{group_name} 下发【三类】生活+宗教+混合（分母=三类之和）",
             delivery["by_cat_3"],
             delivery["total_3"],
             CATEGORIES_3,
@@ -541,17 +569,118 @@ def _log_one_group_stat(stat: Dict[str, Any]):
     else:
         log.logger.info("  特征表无记录数: %s", real_exp["no_tag_rows"])
         _log_ratio(
-            f"{group_name} 真实曝光【四类】无记录+生活+宗教+混合",
-            real_exp["by_cat_4"],
+            f"{group_name} 真实曝光【五类】无记录+生活+宗教+混合+其他",
+            real_exp["by_cat_5"],
             real_exp["record_total"],
-            CATEGORIES_4,
+            CATEGORIES_5,
         )
         _log_ratio(
-            f"{group_name} 真实曝光【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+            f"{group_name} 真实曝光【三类】生活+宗教+混合（分母=三类之和）",
             real_exp["by_cat_3"],
             real_exp["total_3"],
             CATEGORIES_3,
         )
+
+    click_stat = stat["click"]
+    log.logger.info(
+        "  --- 点击（下发 inner join 行为 post_oper_type in (3,4)，关联键 user_id/post_id/session_id/dt）---"
+    )
+    log.logger.info("  点击记录数: %s", click_stat["record_total"])
+    if click_stat["record_total"] == 0:
+        log.logger.info("  无点击数据")
+    else:
+        log.logger.info("  特征表无记录数: %s", click_stat["no_tag_rows"])
+        _log_ratio(
+            f"{group_name} 点击【五类】无记录+生活+宗教+混合+其他",
+            click_stat["by_cat_5"],
+            click_stat["record_total"],
+            CATEGORIES_5,
+        )
+        _log_ratio(
+            f"{group_name} 点击【三类】生活+宗教+混合（分母=三类之和）",
+            click_stat["by_cat_3"],
+            click_stat["total_3"],
+            CATEGORIES_3,
+        )
+
+
+def _pct_str(count: int, total: int) -> str:
+    return f"{(100.0 * count / total):.4f}" if total else "0.0000"
+
+
+def _append_category_rows(
+    rows: List[Dict[str, str]],
+    group_name: str,
+    channel: str,
+    include_no_record: bool,
+    categories: Sequence[str],
+    counts: Dict,
+    total: int,
+) -> None:
+    for cat in categories:
+        c = int(counts.get(cat, 0))
+        rows.append(
+            {
+                "分组": group_name,
+                "渠道": channel,
+                "帖子类型": cat,
+                "是否包含(无记录)": "是" if include_no_record else "否",
+                "帖子数": str(c),
+                "占比": _pct_str(c, total),
+            }
+        )
+
+
+def _build_distribution_table_rows(summary: Dict[str, Any]) -> List[Dict[str, str]]:
+    """帖子分发分布：对照组/实验组 × 下发/曝光/点击。"""
+    rows: List[Dict[str, str]] = []
+    agg_names = {GROUP_CONTROL, GROUP_EXPERIMENT}
+    for stat in summary["stats"]:
+        if stat["group_name"] not in agg_names:
+            continue
+        group_name = stat["group_name"]
+        for channel_key, channel_label in STAT_CHANNELS:
+            s = stat[channel_key]
+            _append_category_rows(
+                rows, group_name, channel_label, True, CATEGORIES_5, s["by_cat_5"], s["record_total"]
+            )
+            _append_category_rows(
+                rows, group_name, channel_label, False, CATEGORIES_3, s["by_cat_3"], s["total_3"]
+            )
+    return rows
+
+
+def _build_feature_table_rows(summary: Dict[str, Any]) -> List[Dict[str, str]]:
+    """业务库帖子分布：ummah_post_feature。"""
+    rows: List[Dict[str, str]] = []
+    ft = summary.get("feature_table_stat")
+    if not ft or ft["record_total"] == 0:
+        return rows
+    _append_category_rows(
+        rows, "ummah_post_feature", "业务库", True, CATEGORIES_5, ft["by_cat_5"], ft["record_total"]
+    )
+    _append_category_rows(
+        rows, "ummah_post_feature", "业务库", False, CATEGORIES_3, ft["by_cat_3"], ft["total_3"]
+    )
+    return rows
+
+
+def _print_excel_tables(summary: Dict[str, Any]) -> None:
+    columns = ["分组", "渠道", "帖子类型", "是否包含(无记录)", "帖子数", "占比"]
+    tables = (
+        ("帖子分发分布", _build_distribution_table_rows(summary)),
+        ("业务库帖子分布", _build_feature_table_rows(summary)),
+    )
+    log.logger.info("")
+    log.logger.info("=" * 60)
+    log.logger.info("Excel 粘贴表（Tab 分隔，复制下方行到 Excel）")
+    log.logger.info("=" * 60)
+    for title, rows in tables:
+        log.logger.info("")
+        log.logger.info("【%s】", title)
+        log.logger.info("\t".join(columns))
+        for row in rows:
+            log.logger.info("\t".join(row[c] for c in columns))
 
 
 def _log_conclusion(summary: Dict[str, Any]):
@@ -593,17 +722,19 @@ def _log_conclusion(summary: Dict[str, Any]):
         else:
             log.logger.info("  无标签记录数: %s", ft["no_tag_rows"])
             _log_ratio(
-                "ummah_post_feature 【四类】无记录+生活+宗教+混合",
-                ft["by_cat_4"],
+                "ummah_post_feature 【五类】无记录+生活+宗教+混合+其他",
+                ft["by_cat_5"],
                 ft["record_total"],
-                CATEGORIES_4,
+                CATEGORIES_5,
             )
             _log_ratio(
-                "ummah_post_feature 【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
+                "ummah_post_feature 【三类】生活+宗教+混合（分母=三类之和）",
                 ft["by_cat_3"],
                 ft["total_3"],
                 CATEGORIES_3,
             )
+
+    _print_excel_tables(summary)
 
     log.logger.info("")
     log.logger.info("=" * 60)
@@ -620,7 +751,7 @@ def _empty_category_stat() -> Dict[str, Any]:
         "record_total": 0,
         "no_tag_rows": 0,
         "total_3": 0,
-        "by_cat_4": {},
+        "by_cat_5": {},
         "by_cat_3": {},
     }
 
@@ -652,8 +783,8 @@ def _stat_posts_category(df_posts, df_tags, classify_udf, label: str) -> Dict[st
         record_total = joined_total
 
     no_tag_rows = df_joined.filter(F.col("post_category") == POST_CATEGORY_NO_RECORD).count()
-    by_cat_4 = _count_by_category(df_joined, "post_category")
-    by_cat_3 = {cat: int(by_cat_4.get(cat, 0)) for cat in CATEGORIES_3}
+    by_cat_5 = _count_by_category(df_joined, "post_category")
+    by_cat_3 = {cat: int(by_cat_5.get(cat, 0)) for cat in CATEGORIES_3}
     total_3 = sum(by_cat_3.values())
     log.logger.info(
         "[spark] %s 分类完成, records=%s, 无记录=%s, 三类合计(分母)=%s",
@@ -666,7 +797,7 @@ def _stat_posts_category(df_posts, df_tags, classify_udf, label: str) -> Dict[st
         "record_total": record_total,
         "no_tag_rows": no_tag_rows,
         "total_3": total_3,
-        "by_cat_4": by_cat_4,
+        "by_cat_5": by_cat_5,
         "by_cat_3": by_cat_3,
     }
 
@@ -674,6 +805,7 @@ def _stat_posts_category(df_posts, df_tags, classify_udf, label: str) -> Dict[st
 def _stat_for_group(
     df_delivered,
     df_exposure,
+    df_click,
     df_tags,
     classify_udf,
     group_name: str,
@@ -687,14 +819,19 @@ def _stat_for_group(
             "delivery_rows": delivery_rows,
             "delivery": _empty_category_stat(),
             "real_exposure": _empty_category_stat(),
+            "click": _empty_category_stat(),
         }
 
     delivery_stat = _stat_posts_category(
         df_delivered, df_tags, classify_udf, f"{group_name} 下发"
     )
-    df_real, _real_cnt = _join_real_exposure(df_delivered, df_exposure, group_name)
+    df_real, _ = _join_delivered_behavior(df_delivered, df_exposure, group_name, "真实曝光")
     real_stat = _stat_posts_category(
         df_real, df_tags, classify_udf, f"{group_name} 真实曝光"
+    )
+    df_clicked, _ = _join_delivered_behavior(df_delivered, df_click, group_name, "点击")
+    click_stat = _stat_posts_category(
+        df_clicked, df_tags, classify_udf, f"{group_name} 点击"
     )
     return {
         "group_name": group_name,
@@ -702,6 +839,7 @@ def _stat_for_group(
         "delivery_rows": delivery_rows,
         "delivery": delivery_stat,
         "real_exposure": real_stat,
+        "click": click_stat,
     }
 
 
@@ -733,6 +871,7 @@ def run(
         )
 
         df_exposure = _load_exposure_df(doris_helper, dt)
+        df_click = _load_click_df(doris_helper, dt)
 
         for group_name, strategy_flags in GROUP_CONFIG_ALL:
             df_delivery = _load_delivery_log_df(doris_helper, dt, strategy_flags, limit=limit)
@@ -741,6 +880,7 @@ def run(
                 _stat_for_group(
                     df_delivered,
                     df_exposure,
+                    df_click,
                     df_tags,
                     classify_udf,
                     group_name,
