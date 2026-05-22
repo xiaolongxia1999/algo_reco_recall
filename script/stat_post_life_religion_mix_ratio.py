@@ -19,7 +19,9 @@
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
-  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --limit 1000  # 限制下发日志与 MySQL 标签表
+  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --limit 1000
+  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --tag-ratio-threshold 0.7
+  # --tag-ratio-threshold 1.0 等价于旧规则（生活/宗教类标签占比需 100%）
 """
 
 from __future__ import annotations
@@ -140,23 +142,40 @@ def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
     return [t for t in parts if t]
 
 
-def classify_post_category(recommended_tags: Optional[str]) -> str:
-    tags = _parse_tags(recommended_tags)
+def _classify_by_tag_ratio(tags: List[str], tag_ratio_threshold: float) -> str:
+    """
+    按标签占比归类（有标签帖子）：
+    - 生活帖：生活类标签数 / 标签总数 >= 阈值
+    - 宗教帖：宗教类标签数 / 标签总数 >= 阈值
+    - 混合帖：其余（含两类均未达阈值、或两类同时达阈值）
+    阈值为 1.0 时等价于旧规则（生活/宗教类标签占比需 100%）。
+    """
     if not tags:
         return POST_CATEGORY_MIXED
 
-    has_life = any(t in LIFE_TAGS for t in tags)
-    has_religious = any(t in RELIGIOUS_TAGS for t in tags)
-    has_other = any(t not in LIFE_TAGS and t not in RELIGIOUS_TAGS for t in tags)
+    n = len(tags)
+    life_cnt = sum(1 for t in tags if t in LIFE_TAGS)
+    rel_cnt = sum(1 for t in tags if t in RELIGIOUS_TAGS)
+    life_ratio = life_cnt / n
+    rel_ratio = rel_cnt / n
 
-    if has_life and not has_religious and not has_other:
+    is_life = life_ratio >= tag_ratio_threshold
+    is_rel = rel_ratio >= tag_ratio_threshold
+    if is_life and is_rel:
+        return POST_CATEGORY_MIXED
+    if is_life:
         return POST_CATEGORY_LIFE
-    if has_religious and not has_life and not has_other:
+    if is_rel:
         return POST_CATEGORY_RELIGIOUS
     return POST_CATEGORY_MIXED
 
 
-def _build_classify_udf():
+def classify_post_category(recommended_tags: Optional[str], tag_ratio_threshold: float = 0.7) -> str:
+    return _classify_by_tag_ratio(_parse_tags(recommended_tags), tag_ratio_threshold)
+
+
+def _build_classify_udf(tag_ratio_threshold: float):
+    threshold = float(tag_ratio_threshold)
     life_bc = LIFE_TAGS
     religious_bc = RELIGIOUS_TAGS
 
@@ -164,12 +183,18 @@ def _build_classify_udf():
         tags = _parse_tags(recommended_tags)
         if not tags:
             return POST_CATEGORY_MIXED
-        has_life = any(t in life_bc for t in tags)
-        has_religious = any(t in religious_bc for t in tags)
-        has_other = any(t not in life_bc and t not in religious_bc for t in tags)
-        if has_life and not has_religious and not has_other:
+        n = len(tags)
+        life_cnt = sum(1 for t in tags if t in life_bc)
+        rel_cnt = sum(1 for t in tags if t in religious_bc)
+        life_ratio = life_cnt / n
+        rel_ratio = rel_cnt / n
+        is_life = life_ratio >= threshold
+        is_rel = rel_ratio >= threshold
+        if is_life and is_rel:
+            return POST_CATEGORY_MIXED
+        if is_life:
             return POST_CATEGORY_LIFE
-        if has_religious and not has_life and not has_other:
+        if is_rel:
             return POST_CATEGORY_RELIGIOUS
         return POST_CATEGORY_MIXED
 
@@ -301,7 +326,12 @@ def _log_conclusion(summary: Dict[str, Any]):
     log.logger.info("=" * 60)
     log.logger.info("统计结论（Spark 任务已结束）")
     log.logger.info("=" * 60)
-    log.logger.info("分区日期 dt=%s, limit=%s（下发日志+MySQL标签表）", summary["dt"], summary["limit"])
+    log.logger.info(
+        "分区日期 dt=%s, limit=%s, 标签占比阈值=%s",
+        summary["dt"],
+        summary["limit"],
+        summary["tag_ratio_threshold"],
+    )
 
     for stat in summary["stats"]:
         group_name = stat["group_name"]
@@ -418,8 +448,13 @@ def _stat_for_group(
     }
 
 
-def run(dt: str, limit: Optional[int] = None):
-    summary: Dict[str, Any] = {"dt": dt, "limit": limit, "stats": []}
+def run(dt: str, limit: Optional[int] = None, tag_ratio_threshold: float = 0.7):
+    summary: Dict[str, Any] = {
+        "dt": dt,
+        "limit": limit,
+        "tag_ratio_threshold": tag_ratio_threshold,
+        "stats": [],
+    }
     spark = _init_spark()
     try:
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
@@ -428,8 +463,12 @@ def run(dt: str, limit: Optional[int] = None):
         df_tags = _load_post_tags_df(spark, limit=limit).dropDuplicates(["post_id"])
         log.logger.info("[spark] mysql tags dedup by post_id: rows=%s", df_tags.count())
 
-        classify_udf = _build_classify_udf()
+        classify_udf = _build_classify_udf(tag_ratio_threshold)
         extract_udf = _build_extract_post_ids_udf()
+        log.logger.info(
+            "[spark] tag_ratio_threshold=%s (生活/宗教类标签占比 >= 该值才归入对应类)",
+            tag_ratio_threshold,
+        )
 
         for group_name, strategy_flags in GROUP_CONFIG:
             df_delivery = _load_delivery_log_df(doris_helper, dt, strategy_flags, limit=limit)
@@ -445,7 +484,7 @@ def run(dt: str, limit: Optional[int] = None):
 
         sample = df_tags.limit(3).collect()
         for row in sample:
-            py_cat = classify_post_category(row["recommended_tags"])
+            py_cat = classify_post_category(row["recommended_tags"], tag_ratio_threshold)
             log.logger.info(
                 "[spark] sample post_id=%s tags=%s -> %s",
                 row["post_id"],
@@ -468,6 +507,12 @@ def _parse_args():
         default=None,
         help="demo 模式：限制下发日志表与 MySQL 标签表读取行数；不指定则全量",
     )
+    p.add_argument(
+        "--tag-ratio-threshold",
+        type=float,
+        default=0.7,
+        help="生活/宗教帖判定阈值：该类标签数占帖子标签总数比例需>=该值(0~1)。默认0.7；1.0等价旧规则100%",
+    )
     return p.parse_args()
 
 
@@ -476,11 +521,18 @@ def main():
     log_path = osp.join(PathConfig.LOG_DIR, "stat_post_life_religion_mix_ratio")
     os.makedirs(PathConfig.LOG_DIR, exist_ok=True)
     log.init_logger("script", filename=log_path)
-    log.logger.info("start stat_post_life_religion_mix_ratio, dt=%s, limit=%s", args.dt, args.limit)
+    log.logger.info(
+        "start stat_post_life_religion_mix_ratio, dt=%s, limit=%s, tag_ratio_threshold=%s",
+        args.dt,
+        args.limit,
+        args.tag_ratio_threshold,
+    )
     log.logger.info("life_tags=%s, religious_tags=%s", len(LIFE_TAGS), len(RELIGIOUS_TAGS))
     if args.limit is not None and args.limit <= 0:
         raise SystemExit("--limit must be a positive integer")
-    run(args.dt, limit=args.limit)
+    if not (0 < args.tag_ratio_threshold <= 1):
+        raise SystemExit("--tag-ratio-threshold must be in (0, 1]")
+    run(args.dt, limit=args.limit, tag_ratio_threshold=args.tag_ratio_threshold)
     log.logger.info("done")
 
 
