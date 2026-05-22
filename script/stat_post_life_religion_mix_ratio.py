@@ -273,12 +273,12 @@ def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int):
         no_tag_rows,
     )
 
-    by_cat = _count_by_category(df_joined, ["post_category"])
+    by_cat = _count_by_category(df_joined, "post_category")
     _log_ratio(f"post_oper_type={oper_type}({oper_label}) 按{count_dim}统计", by_cat, joined_total)
 
     df_post_cat = df_joined.select("post_id", "post_category").dropDuplicates(["post_id"])
     post_total = df_post_cat.count()
-    post_by_cat = _count_by_category(df_post_cat, ["post_category"])
+    post_by_cat = _count_by_category(df_post_cat, "post_category")
     _log_ratio(f"post_oper_type={oper_type}({oper_label}) 按去重帖子数统计", post_by_cat, post_total)
 
 
@@ -292,7 +292,7 @@ def run(dt: str, limit: Optional[int] = None):
         df_tags = _load_post_tags_df(spark, limit=limit)
 
         oper_total = df_oper.count()
-        oper_by_type = _count_by_category(df_oper, ["post_oper_type"])
+        oper_by_type = _count_by_category(df_oper, "post_oper_type")
         log.logger.info("doris post oper loaded: total=%s, by_type=%s", oper_total, oper_by_type)
 
         classify_udf = _build_classify_udf()
