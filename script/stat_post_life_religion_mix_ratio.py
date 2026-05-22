@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-统计发布/曝光中帖子分类占比。
-- 四类：无记录、生活帖、宗教帖、混合帖（分母=全部行为记录）
-- 三类：生活帖、宗教帖、混合帖（分母=有标签记录，不含无记录）
-
-需求说明见：script/宗教帖
+统计推荐下发日志中，下发帖子的生活/宗教/混合/无记录占比。
 
 数据源：
-- Doris：ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
-  - post_oper_type=1 发布
-  - post_oper_type=2 曝光
+- Doris：ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode（用户社区模块推荐下发日志表）
 - MySQL：muslim_recommend.ummah_post_feature（recommended_tags，逗号分隔）
+
+分组：
+- 对照组：name in (post-new, post-old)，response_sessionid 非空，scenario=post_recommend
+- 实验组：name in (post-new-b, post-old-b)，response_sessionid 非空，scenario=post_recommend
+
+每行 response_data 为一页下发结果（JSON 数组），解析 Map.id 得到帖子 post_id。
+
+输出（Spark 结束后打印）：
+- 对照组：四类占比、三类占比
+- 实验组：四类占比、三类占比
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
@@ -21,10 +25,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import os.path as osp
 import sys
-from typing import Any, Dict, FrozenSet, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
 SRC_DIR = osp.join(ROOT_DIR, "src")
@@ -44,7 +49,6 @@ from utils.doris_cfg_util import doris_read_props
 from utils.mysql_util import get_mysql_db_connector, to_pandas_with_chunks
 from utils.spark_util import DorisHelper
 
-# 标签类别（与 script/宗教帖 一致；宗教类末尾在需求文档中被截断，已按常见口径补全「清真寺」「其他」）
 LIFE_TAGS: FrozenSet[str] = frozenset(
     [
         "书法",
@@ -114,10 +118,15 @@ POST_CATEGORY_MIXED = "混合帖"
 CATEGORIES_4 = (POST_CATEGORY_NO_RECORD, POST_CATEGORY_LIFE, POST_CATEGORY_RELIGIOUS, POST_CATEGORY_MIXED)
 CATEGORIES_3 = (POST_CATEGORY_LIFE, POST_CATEGORY_RELIGIOUS, POST_CATEGORY_MIXED)
 
-POST_OPER_PUBLISH = 1
-POST_OPER_EXPOSURE = 2
-POST_OPER_TYPES = (POST_OPER_PUBLISH, POST_OPER_EXPOSURE)
-POST_OPER_LABELS = {POST_OPER_PUBLISH: "发布", POST_OPER_EXPOSURE: "曝光"}
+GROUP_CONTROL = "对照组"
+GROUP_EXPERIMENT = "实验组"
+GROUP_CONFIG: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    (GROUP_CONTROL, ("post-new", "post-old")),
+    (GROUP_EXPERIMENT, ("post-new-b", "post-old-b")),
+)
+
+DORIS_DELIVERY_TABLE = "ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode"
+SCENARIO_POST_RECOMMEND = "post_recommend"
 
 
 def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
@@ -131,13 +140,6 @@ def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
 
 
 def classify_post_category(recommended_tags: Optional[str]) -> str:
-    """
-    帖子归类（仅三类）：
-    - 生活帖：标签全非空且全部属于生活类
-    - 宗教帖：标签全非空且全部属于宗教类
-    - 混合帖：其余有标签情况（含生活+宗教、第三类标签等）
-    注：特征表无记录由 join 阶段单独标为「无记录」，不走本函数。
-    """
     tags = _parse_tags(recommended_tags)
     if not tags:
         return POST_CATEGORY_MIXED
@@ -173,43 +175,86 @@ def _build_classify_udf():
     return F.udf(_classify, T.StringType())
 
 
-def _load_post_oper_df(
-    spark, doris_helper: DorisHelper, dt: str, oper_type: int, limit: Optional[int] = None
-):
-    """按 post_oper_type 单独读取，发布与曝光互不混合。"""
+def _extract_post_ids(response_data: Optional[str]) -> List[str]:
+    if response_data is None:
+        return []
+    s = str(response_data).strip()
+    if not s:
+        return []
+    try:
+        arr = json.loads(s)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(arr, list):
+        return []
+    ids = []
+    for item in arr:
+        if not isinstance(item, dict):
+            continue
+        pid = item.get("id")
+        if pid is not None and str(pid).strip():
+            ids.append(str(pid).strip())
+    return ids
+
+
+def _build_extract_post_ids_udf():
+    return F.udf(_extract_post_ids, T.ArrayType(T.StringType()))
+
+
+def _sql_in_str(values: Sequence[str]) -> str:
+    return ", ".join(f"'{v}'" for v in values)
+
+
+def _load_delivery_log_df(doris_helper: DorisHelper, dt: str, actions: Sequence[str], limit: Optional[int] = None):
     limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
-    oper_label = POST_OPER_LABELS[oper_type]
     sql = f"""
         SELECT
-            CAST(post_id AS STRING) AS post_id,
-            CAST(user_id AS BIGINT) AS user_id
-        FROM ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
+            name,
+            response_data
+        FROM {DORIS_DELIVERY_TABLE}
         WHERE dt = '{dt}'
-          AND post_oper_type = {int(oper_type)}
-          AND post_id IS NOT NULL
-          AND CAST(post_id AS STRING) <> ''
-          AND user_id IS NOT NULL
-          AND CAST(user_id AS STRING) <> '-1'{limit_clause}
+          AND name IN ({_sql_in_str(actions)})
+          AND scenario = '{SCENARIO_POST_RECOMMEND}'
+          AND response_sessionid IS NOT NULL
+          AND TRIM(CAST(response_sessionid AS STRING)) <> ''
+          AND response_data IS NOT NULL
+          AND TRIM(CAST(response_data AS STRING)) <> ''{limit_clause}
     """.strip()
     log.logger.info(
-        "load post oper from doris, post_oper_type=%s(%s), dt=%s%s",
-        oper_type,
-        oper_label,
+        "load delivery log from doris, name in (%s), scenario=%s, dt=%s%s",
+        ", ".join(actions),
+        SCENARIO_POST_RECOMMEND,
         dt,
         f", limit={limit}" if limit is not None else "",
     )
     return doris_helper.doris_jdbc_read(sql, is_table=False, database=doris_helper.props["database"])
 
 
-def _load_post_tags_df(spark, limit: Optional[int] = None):
-    limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
-    sql = f"""
+def _delivery_to_post_ids_df(df_delivery, extract_udf):
+    delivery_rows = df_delivery.count()
+    log.logger.info("[spark] delivery log rows=%s", delivery_rows)
+    if delivery_rows == 0:
+        return None, 0
+
+    df_posts = (
+        df_delivery.withColumn("post_ids", extract_udf(F.col("response_data")))
+        .select(F.explode("post_ids").alias("post_id"))
+        .filter(F.col("post_id").isNotNull() & (F.trim(F.col("post_id")) != ""))
+        .select(F.trim(F.col("post_id")).alias("post_id"))
+    )
+    post_total = df_posts.count()
+    log.logger.info("[spark] exploded post_id rows=%s (from delivery rows=%s)", post_total, delivery_rows)
+    return df_posts, post_total
+
+
+def _load_post_tags_df(spark):
+    sql = """
         SELECT
             CAST(id AS CHAR) AS post_id,
             recommended_tags
         FROM muslim_recommend.ummah_post_feature
         WHERE recommended_tags IS NOT NULL
-          AND TRIM(recommended_tags) <> ''{limit_clause}
+          AND TRIM(recommended_tags) <> ''
     """.strip()
     mysql_props = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml")).mysql
     conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
@@ -226,11 +271,7 @@ def _load_post_tags_df(spark, limit: Optional[int] = None):
     if "post_id" not in pdf.columns or "recommended_tags" not in pdf.columns:
         raise SystemExit(f"mysql tags must have post_id,recommended_tags; got={list(pdf.columns)}")
 
-    log.logger.info(
-        "mysql post tags loaded: rows=%s%s",
-        pdf.shape[0],
-        f", limit={limit}" if limit is not None else "",
-    )
+    log.logger.info("mysql post tags loaded: rows=%s", pdf.shape[0])
     records = pdf[["post_id", "recommended_tags"]].astype(str).values.tolist()
     return spark.sparkContext.parallelize(records).toDF(["post_id", "recommended_tags"])
 
@@ -247,32 +288,32 @@ def _log_ratio(title: str, counts: dict, total: int, categories):
 
 
 def _log_conclusion(summary: Dict[str, Any]):
-    """Spark 任务结束后再输出统计结论（发布、曝光各自独立，占比之和为 100%）。"""
     log.logger.info("")
     log.logger.info("=" * 60)
     log.logger.info("统计结论（Spark 任务已结束）")
     log.logger.info("=" * 60)
-    log.logger.info("分区日期 dt=%s, limit=%s", summary["dt"], summary["limit"])
+    log.logger.info("分区日期 dt=%s, 下发日志 limit=%s", summary["dt"], summary["limit"])
 
     for stat in summary["stats"]:
-        oper_type = stat["oper_type"]
-        oper_label = stat["oper_label"]
-        record_total = stat["record_total"]
+        group_name = stat["group_name"]
+        actions = stat["actions"]
         log.logger.info("")
-        log.logger.info("---------- 仅统计 post_oper_type=%s(%s) ----------", oper_type, oper_label)
-        if record_total == 0:
-            log.logger.info("  无数据")
+        log.logger.info("---------- %s ----------", group_name)
+        log.logger.info("  过滤条件: name in (%s), scenario=%s, response_sessionid 非空", ", ".join(actions), SCENARIO_POST_RECOMMEND)
+        log.logger.info("  下发日志行数: %s", stat["delivery_rows"])
+        log.logger.info("  下发帖子记录数(展开后): %s", stat["record_total"])
+        if stat["record_total"] == 0:
+            log.logger.info("  无下发帖子数据")
             continue
-        log.logger.info("  行为记录数: %s", record_total)
         log.logger.info("  特征表无记录数: %s", stat["no_tag_rows"])
         _log_ratio(
-            f"{oper_label} 【四类】无记录+生活+宗教+混合（post_oper_type={oper_type}）",
+            f"{group_name} 【四类】无记录+生活+宗教+混合",
             stat["by_cat_4"],
-            record_total,
+            stat["record_total"],
             CATEGORIES_4,
         )
         _log_ratio(
-            f"{oper_label} 【三类】仅生活+宗教+混合，不含无记录（post_oper_type={oper_type}）",
+            f"{group_name} 【三类】仅生活+宗教+混合，不含无记录",
             stat["by_cat_3"],
             stat["total_3"],
             CATEGORIES_3,
@@ -288,21 +329,26 @@ def _count_by_category(df, group_col: str):
     return {r[group_col]: r["count"] for r in df.groupBy(group_col).count().collect()}
 
 
-def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int) -> Dict[str, Any]:
-    """df_oper 已仅为单一 post_oper_type 的数据。"""
-    oper_label = POST_OPER_LABELS[oper_type]
-
-    record_total = df_oper.count()
+def _stat_for_group(
+    df_posts,
+    df_tags,
+    classify_udf,
+    group_name: str,
+    actions: Sequence[str],
+    delivery_rows: int,
+) -> Dict[str, Any]:
+    record_total = df_posts.count() if df_posts is not None else 0
     log.logger.info(
-        "[spark] 仅 post_oper_type=%s(%s), 记录数=%s",
-        oper_type,
-        oper_label,
+        "[spark] %s: delivery_rows=%s, post_record_rows=%s",
+        group_name,
+        delivery_rows,
         record_total,
     )
     if record_total == 0:
         return {
-            "oper_type": oper_type,
-            "oper_label": oper_label,
+            "group_name": group_name,
+            "actions": list(actions),
+            "delivery_rows": delivery_rows,
             "record_total": 0,
             "no_tag_rows": 0,
             "total_3": 0,
@@ -310,9 +356,8 @@ def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int) -> Dict[
             "by_cat_3": {},
         }
 
-    # 左关联：特征表无记录单独标「无记录」；有记录再分生活/宗教/混合（每条行为记录单独归类）
     df_joined = (
-        df_oper.join(df_tags, on="post_id", how="left")
+        df_posts.join(df_tags, on="post_id", how="left")
         .withColumn(
             "post_category",
             F.when(F.col("recommended_tags").isNull(), F.lit(POST_CATEGORY_NO_RECORD)).otherwise(
@@ -324,9 +369,8 @@ def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int) -> Dict[
     joined_total = df_joined.count()
     if joined_total != record_total:
         log.logger.warning(
-            "[spark] post_oper_type=%s(%s) join 后行数=%s 与原始=%s 不一致，请检查标签表 post_id 是否重复",
-            oper_type,
-            oper_label,
+            "[spark] %s join 后行数=%s 与展开帖子数=%s 不一致，请检查标签表 post_id 是否重复",
+            group_name,
             joined_total,
             record_total,
         )
@@ -337,15 +381,15 @@ def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int) -> Dict[
     by_cat_3 = {cat: int(by_cat_4.get(cat, 0)) for cat in CATEGORIES_3}
     total_3 = record_total - no_tag_rows
     log.logger.info(
-        "[spark] post_oper_type=%s(%s) 分类完成, 无记录=%s, 有标签记录=%s",
-        oper_type,
-        oper_label,
+        "[spark] %s 分类完成, 无记录=%s, 有标签=%s",
+        group_name,
         no_tag_rows,
         total_3,
     )
     return {
-        "oper_type": oper_type,
-        "oper_label": oper_label,
+        "group_name": group_name,
+        "actions": list(actions),
+        "delivery_rows": delivery_rows,
         "record_total": record_total,
         "no_tag_rows": no_tag_rows,
         "total_3": total_3,
@@ -361,17 +405,25 @@ def run(dt: str, limit: Optional[int] = None):
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
         doris_helper = DorisHelper(spark, doris_read_props(common_cfg))
 
-        df_tags = _load_post_tags_df(spark, limit=limit).dropDuplicates(["post_id"])
-        tag_rows = df_tags.count()
-        log.logger.info("[spark] mysql tags dedup by post_id: rows=%s", tag_rows)
+        df_tags = _load_post_tags_df(spark).dropDuplicates(["post_id"])
+        log.logger.info("[spark] mysql tags dedup by post_id: rows=%s", df_tags.count())
 
         classify_udf = _build_classify_udf()
-        for oper_type in POST_OPER_TYPES:
-            df_oper = _load_post_oper_df(spark, doris_helper, dt, oper_type=oper_type, limit=limit)
-            summary["stats"].append(_stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type))
+        extract_udf = _build_extract_post_ids_udf()
 
-        # 抽样校验 Python 分类与 UDF 一致
-        sample = df_tags.limit(5).collect()
+        for group_name, actions in GROUP_CONFIG:
+            df_delivery = _load_delivery_log_df(doris_helper, dt, actions, limit=limit)
+            df_posts, delivery_rows = _delivery_to_post_ids_df(df_delivery, extract_udf)
+            if df_posts is None:
+                summary["stats"].append(
+                    _stat_for_group(None, df_tags, classify_udf, group_name, actions, delivery_rows=0)
+                )
+                continue
+            summary["stats"].append(
+                _stat_for_group(df_posts, df_tags, classify_udf, group_name, actions, delivery_rows)
+            )
+
+        sample = df_tags.limit(3).collect()
         for row in sample:
             py_cat = classify_post_category(row["recommended_tags"])
             log.logger.info(
@@ -388,13 +440,13 @@ def run(dt: str, limit: Optional[int] = None):
 
 
 def _parse_args():
-    p = argparse.ArgumentParser(description="统计生活帖/宗教帖/混合帖在发布与曝光中的占比")
+    p = argparse.ArgumentParser(description="统计推荐下发日志中帖子分类占比（对照组/实验组）")
     p.add_argument("--dt", required=True, help="分区日期 yyyy-MM-dd")
     p.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="demo 模式：Doris 行为表(发布+曝光)与 MySQL 标签表均只读取前 N 行；不指定则查全量",
+        help="demo 模式：仅限制下发日志表读取行数；不指定则全量",
     )
     return p.parse_args()
 
