@@ -7,9 +7,9 @@
 - Doris：ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode（用户社区模块推荐下发日志表）
 - MySQL：muslim_recommend.ummah_post_feature（recommended_tags，逗号分隔）
 
-分组：
-- 对照组：name in (post-new, post-old)，response_sessionid 非空，scenario=post_recommend
-- 实验组：name in (post-new-b, post-old-b)，response_sessionid 非空，scenario=post_recommend
+分组（按实验策略 response_strategyflag 筛选，name 为推荐入口不参与分组）：
+- 对照组：response_strategyflag in (post-new, post-old)，response_sessionid 非空，scenario=post_recommend
+- 实验组：response_strategyflag in (post-new-b, post-old-b)，response_sessionid 非空，scenario=post_recommend
 
 每行 response_data 为一页下发结果（JSON 数组），解析 Map.id 得到帖子 post_id。
 
@@ -19,7 +19,7 @@
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
-  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --limit 1000
+  python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20 --limit 1000  # 限制下发日志与 MySQL 标签表
 """
 
 from __future__ import annotations
@@ -120,6 +120,7 @@ CATEGORIES_3 = (POST_CATEGORY_LIFE, POST_CATEGORY_RELIGIOUS, POST_CATEGORY_MIXED
 
 GROUP_CONTROL = "对照组"
 GROUP_EXPERIMENT = "实验组"
+# (分组名, 实验策略 response_strategyflag 取值)
 GROUP_CONFIG: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     (GROUP_CONTROL, ("post-new", "post-old")),
     (GROUP_EXPERIMENT, ("post-new-b", "post-old-b")),
@@ -205,15 +206,18 @@ def _sql_in_str(values: Sequence[str]) -> str:
     return ", ".join(f"'{v}'" for v in values)
 
 
-def _load_delivery_log_df(doris_helper: DorisHelper, dt: str, actions: Sequence[str], limit: Optional[int] = None):
+def _load_delivery_log_df(
+    doris_helper: DorisHelper, dt: str, strategy_flags: Sequence[str], limit: Optional[int] = None
+):
     limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
     sql = f"""
         SELECT
-            name,
+            response_strategyflag,
             response_data
         FROM {DORIS_DELIVERY_TABLE}
         WHERE dt = '{dt}'
-          AND name IN ({_sql_in_str(actions)})
+          AND name = 'muslimRecommend'
+          AND response_strategyflag IN ({_sql_in_str(strategy_flags)})
           AND scenario = '{SCENARIO_POST_RECOMMEND}'
           AND response_sessionid IS NOT NULL
           AND TRIM(CAST(response_sessionid AS STRING)) <> ''
@@ -221,8 +225,8 @@ def _load_delivery_log_df(doris_helper: DorisHelper, dt: str, actions: Sequence[
           AND TRIM(CAST(response_data AS STRING)) <> ''{limit_clause}
     """.strip()
     log.logger.info(
-        "load delivery log from doris, name in (%s), scenario=%s, dt=%s%s",
-        ", ".join(actions),
+        "load delivery log from doris, response_strategyflag in (%s), scenario=%s, dt=%s%s",
+        ", ".join(strategy_flags),
         SCENARIO_POST_RECOMMEND,
         dt,
         f", limit={limit}" if limit is not None else "",
@@ -247,14 +251,15 @@ def _delivery_to_post_ids_df(df_delivery, extract_udf):
     return df_posts, post_total
 
 
-def _load_post_tags_df(spark):
-    sql = """
+def _load_post_tags_df(spark, limit: Optional[int] = None):
+    limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
+    sql = f"""
         SELECT
             CAST(id AS CHAR) AS post_id,
             recommended_tags
         FROM muslim_recommend.ummah_post_feature
         WHERE recommended_tags IS NOT NULL
-          AND TRIM(recommended_tags) <> ''
+          AND TRIM(recommended_tags) <> ''{limit_clause}
     """.strip()
     mysql_props = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml")).mysql
     conn = get_mysql_db_connector(mysql_props.database, **mysql_props)
@@ -271,7 +276,11 @@ def _load_post_tags_df(spark):
     if "post_id" not in pdf.columns or "recommended_tags" not in pdf.columns:
         raise SystemExit(f"mysql tags must have post_id,recommended_tags; got={list(pdf.columns)}")
 
-    log.logger.info("mysql post tags loaded: rows=%s", pdf.shape[0])
+    log.logger.info(
+        "mysql post tags loaded: rows=%s%s",
+        pdf.shape[0],
+        f", limit={limit}" if limit is not None else "",
+    )
     records = pdf[["post_id", "recommended_tags"]].astype(str).values.tolist()
     return spark.sparkContext.parallelize(records).toDF(["post_id", "recommended_tags"])
 
@@ -292,14 +301,18 @@ def _log_conclusion(summary: Dict[str, Any]):
     log.logger.info("=" * 60)
     log.logger.info("统计结论（Spark 任务已结束）")
     log.logger.info("=" * 60)
-    log.logger.info("分区日期 dt=%s, 下发日志 limit=%s", summary["dt"], summary["limit"])
+    log.logger.info("分区日期 dt=%s, limit=%s（下发日志+MySQL标签表）", summary["dt"], summary["limit"])
 
     for stat in summary["stats"]:
         group_name = stat["group_name"]
-        actions = stat["actions"]
+        strategy_flags = stat["strategy_flags"]
         log.logger.info("")
         log.logger.info("---------- %s ----------", group_name)
-        log.logger.info("  过滤条件: name in (%s), scenario=%s, response_sessionid 非空", ", ".join(actions), SCENARIO_POST_RECOMMEND)
+        log.logger.info(
+            "  过滤条件: response_strategyflag in (%s), scenario=%s, response_sessionid 非空",
+            ", ".join(strategy_flags),
+            SCENARIO_POST_RECOMMEND,
+        )
         log.logger.info("  下发日志行数: %s", stat["delivery_rows"])
         log.logger.info("  下发帖子记录数(展开后): %s", stat["record_total"])
         if stat["record_total"] == 0:
@@ -334,7 +347,7 @@ def _stat_for_group(
     df_tags,
     classify_udf,
     group_name: str,
-    actions: Sequence[str],
+    strategy_flags: Sequence[str],
     delivery_rows: int,
 ) -> Dict[str, Any]:
     record_total = df_posts.count() if df_posts is not None else 0
@@ -347,7 +360,7 @@ def _stat_for_group(
     if record_total == 0:
         return {
             "group_name": group_name,
-            "actions": list(actions),
+            "strategy_flags": list(strategy_flags),
             "delivery_rows": delivery_rows,
             "record_total": 0,
             "no_tag_rows": 0,
@@ -388,7 +401,7 @@ def _stat_for_group(
     )
     return {
         "group_name": group_name,
-        "actions": list(actions),
+        "strategy_flags": list(strategy_flags),
         "delivery_rows": delivery_rows,
         "record_total": record_total,
         "no_tag_rows": no_tag_rows,
@@ -405,22 +418,22 @@ def run(dt: str, limit: Optional[int] = None):
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
         doris_helper = DorisHelper(spark, doris_read_props(common_cfg))
 
-        df_tags = _load_post_tags_df(spark).dropDuplicates(["post_id"])
+        df_tags = _load_post_tags_df(spark, limit=limit).dropDuplicates(["post_id"])
         log.logger.info("[spark] mysql tags dedup by post_id: rows=%s", df_tags.count())
 
         classify_udf = _build_classify_udf()
         extract_udf = _build_extract_post_ids_udf()
 
-        for group_name, actions in GROUP_CONFIG:
-            df_delivery = _load_delivery_log_df(doris_helper, dt, actions, limit=limit)
+        for group_name, strategy_flags in GROUP_CONFIG:
+            df_delivery = _load_delivery_log_df(doris_helper, dt, strategy_flags, limit=limit)
             df_posts, delivery_rows = _delivery_to_post_ids_df(df_delivery, extract_udf)
             if df_posts is None:
                 summary["stats"].append(
-                    _stat_for_group(None, df_tags, classify_udf, group_name, actions, delivery_rows=0)
+                    _stat_for_group(None, df_tags, classify_udf, group_name, strategy_flags, delivery_rows=0)
                 )
                 continue
             summary["stats"].append(
-                _stat_for_group(df_posts, df_tags, classify_udf, group_name, actions, delivery_rows)
+                _stat_for_group(df_posts, df_tags, classify_udf, group_name, strategy_flags, delivery_rows)
             )
 
         sample = df_tags.limit(3).collect()
@@ -446,7 +459,7 @@ def _parse_args():
         "--limit",
         type=int,
         default=None,
-        help="demo 模式：仅限制下发日志表读取行数；不指定则全量",
+        help="demo 模式：限制下发日志表与 MySQL 标签表读取行数；不指定则全量",
     )
     return p.parse_args()
 
