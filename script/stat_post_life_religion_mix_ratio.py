@@ -14,8 +14,8 @@
 每行 response_data 为一页下发结果（JSON 数组），解析 Map.id 得到帖子 post_id。
 
 输出（Spark 结束后打印）：
-- 对照组：四类占比、三类占比
-- 实验组：四类占比、三类占比
+- 四类占比：分母=全部下发帖子记录（含无记录）
+- 三类占比：分母=生活+宗教+混合帖数量之和（不含无记录及其他）
 
 用法：
   python script/stat_post_life_religion_mix_ratio.py --dt 2026-05-20
@@ -326,7 +326,7 @@ def _log_conclusion(summary: Dict[str, Any]):
             CATEGORIES_4,
         )
         _log_ratio(
-            f"{group_name} 【三类】仅生活+宗教+混合，不含无记录",
+            f"{group_name} 【三类】生活+宗教+混合（分母=三类数量之和，不含无记录）",
             stat["by_cat_3"],
             stat["total_3"],
             CATEGORIES_3,
@@ -392,9 +392,16 @@ def _stat_for_group(
     no_tag_rows = df_joined.filter(F.col("post_category") == POST_CATEGORY_NO_RECORD).count()
     by_cat_4 = _count_by_category(df_joined, "post_category")
     by_cat_3 = {cat: int(by_cat_4.get(cat, 0)) for cat in CATEGORIES_3}
-    total_3 = record_total - no_tag_rows
+    total_3 = sum(by_cat_3.values())
+    if total_3 != record_total - no_tag_rows:
+        log.logger.warning(
+            "[spark] %s 三类合计=%s 与(总记录-无记录)=%s 不一致",
+            group_name,
+            total_3,
+            record_total - no_tag_rows,
+        )
     log.logger.info(
-        "[spark] %s 分类完成, 无记录=%s, 有标签=%s",
+        "[spark] %s 分类完成, 无记录=%s, 三类合计(分母)=%s",
         group_name,
         no_tag_rows,
         total_3,
