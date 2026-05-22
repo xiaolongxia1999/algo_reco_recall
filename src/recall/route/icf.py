@@ -40,31 +40,7 @@ def icf(
     write_partitions=None,
     ann_config_top_n=None,
 ):
-
-    # dt = '2025-07-01'
-    # id_col = 'user_id'
-    # item_id_col = 'item_id'
-    # behave_col = 'item_list'
-    # time_col = 'exposure_timestamp'  # 曝光时间
-    # rating_col = 'ratings'
-    # similar_id_col = 'similar_ids'  # 返回结果列:相似id列表
-    # similar_score_col = 'similar_scores'  # 返回结果列:相似id列表，对应相似分
-    # recall_partition = 'icf'
-    #
-    # limit = 100  # internal_truncate=True 时 pandas 内最多保留条数；False 时不截断
-    # recent_n = 20  # 最近的N条行为
-    # output_col = 'post_list'  # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
-    #
-    # ann_config_top_n: 与 ann_search.top_n 一致。若与 recent_n 同时给入，当某用户 recent
-    # 截断后条数 n_anchor 小于 recent_n 时，对该用户每条边仅取前 k 个 item–item 邻居
-    # k=ceil(ann_config_top_n*recent_n/n_anchor)（上取整）；否则 k=ann_config_top_n。需与上游
-    # FAISS 的 K 上界（通常按全量最稀用户放大的 top_n）配合；None 时保持原逻辑（整表邻居全用）
-    #
     spark = df_behavior.sparkSession
-
-    # [user_id, item_list, ratings, expo_time_col]
-    # df_behavior = ...
-    # [user_id, similar_ids, similar_scores]
     df_similar = spark.read.parquet(ann_search_path)
 
     df_similar = df_similar.groupby(item_id_col).agg(

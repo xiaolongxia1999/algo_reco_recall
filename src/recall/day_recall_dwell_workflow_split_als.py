@@ -1288,7 +1288,127 @@ class DwellRecallWorkflowSplitAls(object):
             gen_alarm(combined_path, ['recall'], iteration=self.iteration)
 
 
+    @timing
+    def debug(self):
+        workflow_t0 = time.perf_counter()
+        user_col = self.cfg.data.input_cols.user_col
+        item_col = self.cfg.data.input_cols.item_col
+        rating_col = 'rating'
+        time_col = 'last_dt'
+        route_cfg_root = getattr(self.cfg, 'route', {}) or {}
+        routes = _route_entries(route_cfg_root)
+        if not routes:
+            log.logger.warning('route 未配置任何有效子键（需 type: ucf|icf），跳过全流程')
+            return
+
+        parq_wp = self.recall_parquet_write_partitions()
+
+        _ann_top_n_cap_env = os.environ.get('DWELL_SPLIT_ANN_TOP_N_CAP', '10000').strip()
+        try:
+            _ann_top_n_cap = int(_ann_top_n_cap_env) if _ann_top_n_cap_env else 10000
+        except ValueError:
+            _ann_top_n_cap = 10000
+        if _ann_top_n_cap <= 0:
+            _ann_top_n_cap = 10000
+
+        for route_key, recall_type, route_val in routes:
+            if route_key=='dwell_icf':
+                continue
+            als_t = _cfg_get(route_val, 'als')
+            if not als_t:
+                log.logger.error(f'route「{route_key}」缺少 als 配置，跳过')
+                continue
+            part_name = _cfg_get(route_val, 'name')
+            if not part_name:
+                log.logger.error(f'route「{route_key}」缺少 name（召回分区名），跳过')
+                continue
+            ann_cfg = _cfg_get(route_val, 'ann_search') or {}
+            top_n = _cfg_get(ann_cfg, 'top_n')
+            if top_n is None:
+                log.logger.error(f'route「{route_key}」ann_search.top_n 未配置，跳过')
+                continue
+            limit_v = _cfg_get(route_val, 'limit')
+            if limit_v is None:
+                log.logger.error(f'route「{route_key}」limit 未配置，跳过')
+                continue
+
+            strip_bh = _cfg_bool(route_val, 'exclude_behavior_history_from_output', False)
+
+            cache_tok = _safe_route_cache_token(route_key)
+            # cache_root = osp.join(PathConfig.DATA_DIR, 'muslim', 'middle', 'dwell_recall_workflow_cache')
+            # df_train_root = osp.join(cache_root, 'df_train')
+            # df_ratings_root = osp.join(cache_root, 'df_ratings')
+            # iter_ratings_root = osp.join(df_ratings_root, f'{self.iteration}')
+            # df_ratings_path = osp.join(iter_ratings_root, cache_tok, 'data')
+
+            df_ratings_path = '/tmp/recall_dwell_als_hybrid_2603/dwell_ucf/data'
+            df_ratings = self.spark.read.parquet(df_ratings_path)
+
+            df_behavior = self._build_user_history(df_ratings, user_col, item_col, rating_col, time_col)
+            vec_ns = f'dwell_split/{self.iteration}/{cache_tok}'
+
+            vector_namespace = vec_ns
+            vec_root = os.path.join(PathConfig.DATA_DIR, 'middle', 'vectors', str(vector_namespace))
+            u_path = os.path.join(vec_root, 'user_vec')
+            i_path = os.path.join(vec_root, 'item_vec')
+
+            if recall_type == 'ucf':
+                # u_similar_path = osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate', f'{part_name}')
+                u_similar_path = '/tmp/dwell_ucf_hybrid'
+
+                log.logger.info(f'[{route_key}] ucf ann search ready: {u_similar_path}')
+                log.logger.info(f'ucf strip history: {strip_bh}')
+                save_path = ucf(
+                    df_behavior=df_behavior, dt=self.dt,
+                    id_col=user_col, behave_col='item_list',
+                    rating_col='rating_list', time_col='time_list',
+                    item_id_col=item_col, output_col='post_list',
+                    limit=int(limit_v), ann_search_path=u_similar_path,
+                    recall_partition=part_name,
+                    internal_truncate=False,
+                    raw_recall_col='recalled' if strip_bh else None,
+                    exclude_behavior_history_from_output=strip_bh,
+                    write_partitions=parq_wp,
+                )
+                log.logger.info(f'[{route_key}] ucf recall done: {save_path}')
+            else:
+                ref_r_icf = int(_cfg_get(route_val, 'recent_n', 20))
+                icf_ann_config_top = int(top_n)
+                top_n_faiss, min_eff_n = _icf_faiss_k_bound_from_behavior(
+                    icf_ann_config_top, ref_r_icf, df_behavior, 'item_list', ann_top_n_cap=_ann_top_n_cap
+                )
+                log.logger.info(
+                    f'[{route_key}] icf ann (FAISS K): top_n_config={icf_ann_config_top} recent_n={ref_r_icf} '
+                    f'min_eff_n={min_eff_n} faiss_k={top_n_faiss} (cap={_ann_top_n_cap})；'
+                    f'per-user 邻居数见 icf(ann_config_top_n) 与 recent_n 公式'
+                )
+                i_similar_path = osp.join(PathConfig.DATA_DIR, 'middle', 'similar_candidate', f'{part_name}')
+
+                log.logger.info(f'[{route_key}] icf ann search ready: {i_similar_path}')
+                log.logger.info(f'icf strip history: {strip_bh}')
+                recent_n = ref_r_icf
+                save_path = icf(
+                    df_behavior=df_behavior, dt=self.dt,
+                    id_col=user_col, behave_col='item_list',
+                    rating_col='rating_list', time_col='time_list',
+                    item_id_col=item_col, output_col='post_list',
+                    limit=int(limit_v), ann_search_path=i_similar_path,
+                    recall_partition=part_name,
+                    recent_n=recent_n,
+                    ann_config_top_n=icf_ann_config_top,
+                    internal_truncate=False,
+                    raw_recall_col='recalled' if strip_bh else None,
+                    exclude_behavior_history_from_output=strip_bh,
+                    write_partitions=parq_wp,
+                )
+                log.logger.info(f'[{route_key}] icf recall done: {save_path}')
+
+
 if __name__ == '__main__':
+    # log.init_logger('spark')
+    # wf = DwellRecallWorkflowSplitAls('recall_dwell_als_hybrid_2603', '2026-05-12')
+    # wf.debug()
+
     log.init_logger('spark')
     args = _parse_args()
     try:

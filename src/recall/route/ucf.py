@@ -63,21 +63,13 @@ def ucf(
     exclude_behavior_history_from_output=False,
     write_partitions=None,
 ):
-    # dt = '2025-07-01'
-    # id_col = 'user_id'
-    # behave_col = 'item_list'
-    # rating_col = 'ratings'
-    # time_col = 'exposure_timestamp'    # 曝光时间
-    # similar_score_col = 'similarity_score'
-    # output_col = 'post_list'     # 召回结果, json格式，例如: {'item1': score1, 'item2': score2, ..., 'itemN': scoreN}
-    # limit = 100                    # internal_truncate=True 时 pandas 内最多保留条数；False 时不截断（供后续按 label 剔除再截断）
-    #
-    # recall_partition = 'ucf'        # 召回路名
-    # exclude_behavior_history_from_output=True：raw_recall_col 存完整排序结果；output_col 为去掉 anchor
-    # 行为物品（anchor_item_list）后按原相对顺序再截断 limit（此时忽略 internal_truncate 对 output 的截断语义）
 
     spark = df_behavior.sparkSession
     df_similar = spark.read.parquet(ann_search_path)
+
+    # df_similar_bak = df_similar
+    # df_similar = df_similar.where('user_id=56509622')
+
     df_joined = df_similar.join(df_behavior, on=df_similar[similar_id_col]==df_behavior[id_col], how='left').drop(df_behavior[id_col])
 
     _strip_hist = bool(exclude_behavior_history_from_output)
@@ -139,6 +131,10 @@ def ucf(
             row[_raw_name] = compressed
         pdf_res = pd.DataFrame([row])
         return pdf_res
+
+    df_joined = df_joined.cache()
+    pdf = df_joined.where(f'user_id=56509622').toPandas()
+
 
     schema = f"{id_col} string,{output_col} string" + (f",{_raw_name} string" if _raw_name else '')
     df_res = df_joined.groupby(id_col).applyInPandas(calc_score, schema)

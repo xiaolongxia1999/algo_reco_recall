@@ -27,19 +27,6 @@ def distribute_ann_search_faiss(df, top_n, id_col, recall_partition, feature_col
     向量获取最近邻，user向量获取相似用户, item向量获取相似物品
     :return:
     """
-
-    # top_n = 10                        # 最相近的topN个向量
-    # partitions = 20                      # 随机分区数,即faiss分区索引
-    # id_col = 'user_id'
-    # feature_col = 'features'         # 向量列,元素格式:array<float>
-    # similar_id_col = 'similar_ids'   # 返回结果列:相似id列表
-    # similar_score_col = 'similar_scores'    # 返回结果列:相似id列表，对应相似分
-    # l2_normalize = True
-    # recall_partition = 'ucf'
-
-    # row_num, vec_dim = 3000000, 10   # 目前支持(300万,10), 20min
-    # df = build_data(spark, row_num, vec_dim, cols=[id_col, feature_col])
-
     if isinstance(df, str):
         if not os.path.exists(df):
             raise Exception(f'not exists input data path: {df}')

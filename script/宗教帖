@@ -1,0 +1,24 @@
+任务：写个spark脚本，统计"生活帖"、"宗教帖"、"混合帖"这3类占比。在script中实现一个py脚本
+
+注意事项：
+帖子分类：
+1. 帖子标签归类。 mysql中muslim_recommend.ummah_post_feature表的recommended_tags字段, 有多个标签，用逗号分隔
+标签类别定义：
+a.生活类: 书法,绘画,艺术设计,婚姻,教育,亲情,爱情,友情,学校生活,工作,生活技巧,户外活动,宗教旅行,自然风景,城市风景,烘焙,美食,咖啡,花卉园艺,日常生活,猫咪,家庭宠物,宠物喂养,体育赛事,时事热点,科技资讯,政治,语言学习
+b.宗教类：信真主（认主独一/Tawheed）,真主名,古兰经原文,古兰经诵读,Tafseer(古兰经注解),古兰经故事,圣训,圣训集,圣训学,圣行实践,洁净,礼拜,周五礼拜,Dua,祝福先知,斋月,斋戒,开斋节,Hajj（正真寺,伊斯兰建筑,伊斯兰服饰,Hijab,其
+c.混合类：不属于上面2类标签的其他帖子 
+
+2. 帖子归类： 对标签进行处理，判断帖子属于哪个类别，有3类，定义如下：
+a. 生活帖。标签全是生活类
+b. 宗教帖。标签全是宗教类
+c. 混合帖。标签既有生活类，也有宗教类
+
+帖子的曝光表： 从ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode表中，获取帖子曝光数据,其中post_oper_type=2是曝光数据
+
+任务明细：
+1. doris读取ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode表中，post_oper_type=2的曝光数据
+2. mysql读取muslim_recommend.ummah_post_feature表中的帖子标签。注意用to_pandas_with_chunks读取，只读取post_id,recommended_tags字段
+3. 关联曝光表、帖子表,用spark任务完成
+3. 对帖子标签进行处理，判断帖子属于哪个类别
+4. 统计生活帖、宗教帖、混合帖的占比
+5. 打印结果到日志中

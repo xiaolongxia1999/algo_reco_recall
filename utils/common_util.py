@@ -8,13 +8,10 @@
 import gzip
 import base64
 
-import addict
-import pandas as pd
-from pyhive import hive
-from ruamel.yaml import YAML
-
-
 def read_yml_as_dict(path):
+    # 避免在仅使用压缩/解压工具时强依赖这些第三方包
+    import addict
+    from ruamel.yaml import YAML
     with open(path, 'r') as f:
         yml = YAML().load(f)
         dic = addict.Addict(yml)
@@ -29,6 +26,8 @@ def read_hive(path, sql):
     :param sql(str): 查询语句
     :return: pandas.DataFrame
     """
+    import pandas as pd
+    from pyhive import hive
     hive_props = read_yml_as_dict(path)['hive']
     jdbc_url = hive_props.pop('jdbc_url')
     host, port = jdbc_url.split('//', maxsplit=1)[1].rsplit('/', maxsplit=1)[0].split(':')
@@ -51,12 +50,17 @@ def compress_to_gzip_base64(data: str) -> str:
     return base64_data
 
 
-def decompress_from_gzip_base64(base64_data: str) -> str:
+def decompress_from_gzip_base64(base64_data, encoding: str = 'utf-8', errors: str = 'replace') -> str:
     """
     gzip+base64解码
     :param base64_data:
     :return:
     """
+    # base64.b64decode 支持 str/bytes；这里保证最终返回 str（避免外部拿到 bytes 误当“二进制流”）。
     compressed_data = base64.b64decode(base64_data)
     decompressed_data = gzip.decompress(compressed_data)
-    return decompressed_data.decode('utf-8')
+    try:
+        return decompressed_data.decode(encoding, errors=errors)
+    except Exception:
+        # 极端情况下 encoding 参数异常/None，兜底为 utf-8
+        return decompressed_data.decode('utf-8', errors='replace')
