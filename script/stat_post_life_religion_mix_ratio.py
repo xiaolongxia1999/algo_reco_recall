@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-统计曝光中「生活帖 / 宗教帖 / 混合帖」占比。
+统计发布/曝光中「生活帖 / 宗教帖 / 混合帖」占比。
 
 需求说明见：script/宗教帖
 
 数据源：
-- Doris：ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode（曝光 post_oper_type=2）
+- Doris：ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
+  - post_oper_type=1 发布
+  - post_oper_type=2 曝光
 - MySQL：muslim_recommend.ummah_post_feature（recommended_tags，逗号分隔）
 
 用法：
@@ -107,6 +109,11 @@ POST_CATEGORY_LIFE = "生活帖"
 POST_CATEGORY_RELIGIOUS = "宗教帖"
 POST_CATEGORY_MIXED = "混合帖"
 
+POST_OPER_PUBLISH = 1
+POST_OPER_EXPOSURE = 2
+POST_OPER_TYPES = (POST_OPER_PUBLISH, POST_OPER_EXPOSURE)
+POST_OPER_LABELS = {POST_OPER_PUBLISH: "发布", POST_OPER_EXPOSURE: "曝光"}
+
 
 def _parse_tags(recommended_tags: Optional[str]) -> List[str]:
     if recommended_tags is None:
@@ -160,22 +167,23 @@ def _build_classify_udf():
     return F.udf(_classify, T.StringType())
 
 
-def _load_exposure_df(spark, doris_helper: DorisHelper, dt: str, limit: Optional[int] = None):
+def _load_post_oper_df(spark, doris_helper: DorisHelper, dt: str, limit: Optional[int] = None):
     limit_clause = f"\n        LIMIT {int(limit)}" if limit is not None else ""
     sql = f"""
         SELECT
+            CAST(post_oper_type AS INT) AS post_oper_type,
             CAST(post_id AS STRING) AS post_id,
             CAST(user_id AS BIGINT) AS user_id
         FROM ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
         WHERE dt = '{dt}'
-          AND post_oper_type = 2
+          AND post_oper_type IN (1, 2)
           AND post_id IS NOT NULL
           AND CAST(post_id AS STRING) <> ''
           AND user_id IS NOT NULL
           AND CAST(user_id AS STRING) <> '-1'{limit_clause}
     """.strip()
     log.logger.info(
-        "load exposure from doris, post_oper_type=2, dt=%s%s",
+        "load post oper from doris, post_oper_type in (1=发布,2=曝光), dt=%s%s",
         dt,
         f", limit={limit}" if limit is not None else "",
     )
@@ -225,46 +233,71 @@ def _log_ratio(title: str, counts: dict, total: int):
         log.logger.info("  %s: count=%s, ratio=%.4f%%", cat, c, pct)
 
 
+def _count_by_category(df, group_col: str):
+    return {r[group_col]: r["count"] for r in df.groupBy(group_col).count().collect()}
+
+
+def _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type: int):
+    oper_label = POST_OPER_LABELS[oper_type]
+    count_dim = "发布次数" if oper_type == POST_OPER_PUBLISH else "曝光次数"
+
+    df_subset = df_oper.filter(F.col("post_oper_type") == oper_type)
+    oper_total = df_subset.count()
+    log.logger.info(
+        "---------- post_oper_type=%s(%s) ---------- rows=%s",
+        oper_type,
+        oper_label,
+        oper_total,
+    )
+    if oper_total == 0:
+        log.logger.info("no data for post_oper_type=%s(%s), skip", oper_type, oper_label)
+        return
+
+    # 左关联：特征表无标签/无记录的也归为混合帖
+    df_joined = (
+        df_subset.join(df_tags, on="post_id", how="left")
+        .withColumn(
+            "post_category",
+            F.when(F.col("recommended_tags").isNull(), F.lit(POST_CATEGORY_MIXED)).otherwise(
+                classify_udf(F.col("recommended_tags"))
+            ),
+        )
+    )
+
+    joined_total = df_joined.count()
+    no_tag_rows = df_joined.filter(F.col("recommended_tags").isNull()).count()
+    log.logger.info(
+        "[%s] classified rows=%s, no_tag_in_feature rows=%s (归为混合帖)",
+        oper_label,
+        joined_total,
+        no_tag_rows,
+    )
+
+    by_cat = _count_by_category(df_joined, ["post_category"])
+    _log_ratio(f"post_oper_type={oper_type}({oper_label}) 按{count_dim}统计", by_cat, joined_total)
+
+    df_post_cat = df_joined.select("post_id", "post_category").dropDuplicates(["post_id"])
+    post_total = df_post_cat.count()
+    post_by_cat = _count_by_category(df_post_cat, ["post_category"])
+    _log_ratio(f"post_oper_type={oper_type}({oper_label}) 按去重帖子数统计", post_by_cat, post_total)
+
+
 def run(dt: str, limit: Optional[int] = None):
     spark = _init_spark()
     try:
         common_cfg = common_util.read_yml_as_dict(osp.join(PathConfig.CONF_DIR, "common.yaml"))
         doris_helper = DorisHelper(spark, doris_read_props(common_cfg))
 
-        df_expo = _load_exposure_df(spark, doris_helper, dt, limit=limit)
+        df_oper = _load_post_oper_df(spark, doris_helper, dt, limit=limit)
         df_tags = _load_post_tags_df(spark, limit=limit)
 
+        oper_total = df_oper.count()
+        oper_by_type = _count_by_category(df_oper, ["post_oper_type"])
+        log.logger.info("doris post oper loaded: total=%s, by_type=%s", oper_total, oper_by_type)
+
         classify_udf = _build_classify_udf()
-        # 左关联：特征表无标签/无记录的曝光也归为混合帖
-        df_joined = (
-            df_expo.join(df_tags, on="post_id", how="left")
-            .withColumn(
-                "post_category",
-                F.when(F.col("recommended_tags").isNull(), F.lit(POST_CATEGORY_MIXED)).otherwise(
-                    classify_udf(F.col("recommended_tags"))
-                ),
-            )
-        )
-
-        expo_total = df_expo.count()
-        joined_total = df_joined.count()
-        no_tag_rows = df_joined.filter(F.col("recommended_tags").isNull()).count()
-        log.logger.info(
-            "exposure rows=%s, classified rows=%s, no_tag_in_feature rows=%s (归为混合帖)",
-            expo_total,
-            joined_total,
-            no_tag_rows,
-        )
-
-        # 曝光次数维度
-        expo_by_cat = {r["post_category"]: r["count"] for r in df_joined.groupBy("post_category").count().collect()}
-        _log_ratio("按曝光次数统计", expo_by_cat, joined_total)
-
-        # 去重帖子维度
-        df_post_cat = df_joined.select("post_id", "post_category").dropDuplicates(["post_id"])
-        post_total = df_post_cat.count()
-        post_by_cat = {r["post_category"]: r["count"] for r in df_post_cat.groupBy("post_category").count().collect()}
-        _log_ratio("按去重帖子数统计", post_by_cat, post_total)
+        for oper_type in POST_OPER_TYPES:
+            _stat_for_oper_type(df_oper, df_tags, classify_udf, oper_type)
 
         # 抽样校验 Python 分类与 UDF 一致
         sample = df_tags.limit(5).collect()
@@ -276,13 +309,13 @@ def run(dt: str, limit: Optional[int] = None):
 
 
 def _parse_args():
-    p = argparse.ArgumentParser(description="统计生活帖/宗教帖/混合帖曝光占比")
+    p = argparse.ArgumentParser(description="统计生活帖/宗教帖/混合帖在发布与曝光中的占比")
     p.add_argument("--dt", required=True, help="分区日期 yyyy-MM-dd")
     p.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="demo 模式：Doris 曝光表与 MySQL 标签表均只读取前 N 行；不指定则查全量",
+        help="demo 模式：Doris 行为表(发布+曝光)与 MySQL 标签表均只读取前 N 行；不指定则查全量",
     )
     return p.parse_args()
 
