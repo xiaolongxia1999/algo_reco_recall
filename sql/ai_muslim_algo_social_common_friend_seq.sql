@@ -1,6 +1,6 @@
 -- 任务: 共同好友数
 -- 数据格式:
--- friend_seq: {"32278435":{"score":2662},"66166254":{"score":1516},"18735853":{"score":1136}}
+-- friend_seq: {"58230788":{"score":1.0},"91369489":{"score":1.0},"101911698":{"score":1.0},"123812375":{"score":1.0}}
 
 SET exec_mem_limit = 16G;
 SET enable_pipeline_engine = true;
@@ -50,7 +50,7 @@ SELECT
     CONCAT(
         '{',
         GROUP_CONCAT(
-            CONCAT('"', CAST(target_user_id AS STRING), '":{"score":', CAST(common_count AS STRING), '}'),
+            CONCAT('"', CAST(target_user_id AS STRING), '":{"score":', CAST(CAST(common_count AS DECIMAL(20, 1)) AS STRING), '}'),
             ',' ORDER BY common_count DESC, target_user_id ASC
         ),
         '}'

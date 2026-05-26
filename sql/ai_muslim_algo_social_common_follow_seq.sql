@@ -1,6 +1,6 @@
 -- 任务: 为每个用户计算 10 个有过共同关注的其他用户序列
 -- 数据格式：
--- common_follow_seq：{"13784":{"score":5,"uid":27672637},"21625":{"score":3,"uid":27672637}}
+-- common_follow_seq：{"62334234":{"score":1.0,"uid":37957213},"70307197":{"score":1.0,"uid":37957213},"77854284":{"score":1.0,"uid":37957213},"87620864":{"score":1.0,"uid":37957213},"93164768":{"score":1.0,"uid":37957213}}
 
 SET exec_mem_limit = 16G;
 SET enable_pipeline_engine = true;
@@ -46,7 +46,7 @@ SELECT
         '{',
         GROUP_CONCAT(
             CONCAT(
-                '"', CAST(target_user_id AS STRING), '":{"score":', CAST(common_count AS STRING),
+                '"', CAST(target_user_id AS STRING), '":{"score":', CAST(CAST(common_count AS DECIMAL(20, 1)) AS STRING),
                 ',"uid":', CAST(common_following_uid AS STRING), '}'
             ),
             ',' ORDER BY common_count DESC, target_user_id ASC

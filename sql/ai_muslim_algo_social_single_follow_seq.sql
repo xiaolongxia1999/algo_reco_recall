@@ -3,7 +3,7 @@
 --   a. 被对方关注：若 B 也关注 A，则 A→B 不算单向关注，丢弃
 --   b. 好友：若 A、B 在好友表有一条边（任一侧），则丢弃
 -- 输出：user_id, follow_seq（json：目标用户id -> {"score":单向关注距今秒数}）, dt
--- 示例 follow_seq：{"32242424":{"score":2592000},"17348":{"score":1036800}}
+-- 示例 follow_seq：{"89775530":{"score":36520552.0},"77272208":{"score":36520506.0}}
 
 SET exec_mem_limit = 16G;
 SET enable_pipeline_engine = true;
@@ -28,8 +28,8 @@ friend_edge AS (
     SELECT user_id AS u, other_uid AS v
     FROM ods_muslim.ods_muslim_ummah__ummah_friend_full
     WHERE is_delete = 0 AND dt = '{{dt}}'
-    UNION DISTINCT
-    SELECT other_uid, user_id
+    UNION
+    SELECT other_uid as u, user_id as v
     FROM ods_muslim.ods_muslim_ummah__ummah_friend_full
     WHERE is_delete = 0 AND dt = '{{dt}}'
 ),
@@ -62,7 +62,7 @@ SELECT
     CONCAT(
         '{',
         GROUP_CONCAT(
-            CONCAT('"', CAST(target_uid AS STRING), '":{"score":', CAST(follow_elapsed_sec AS STRING), '}'),
+            CONCAT('"', CAST(target_uid AS STRING), '":{"score":', CAST(CAST(follow_elapsed_sec AS DECIMAL(20, 1)) AS STRING), '}'),
             ',' ORDER BY follow_elapsed_sec DESC, target_uid ASC
         ),
         '}'
