@@ -2,19 +2,29 @@
 -- 过滤：
 --   a. 被对方关注：若 B 也关注 A，则 A→B 不算单向关注，丢弃
 --   b. 好友：若 A、B 在好友表有一条边（任一侧），则丢弃
+--   c. 关注列表条数 >= 200 的用户不参与计算
 -- 输出：user_id, follow_seq（json：目标用户id -> {"score":单向关注距今秒数}）, dt
--- 示例 follow_seq：{"89775530":{"score":36520552.0},"77272208":{"score":36520506.0}}
+-- 引擎: Doris（与 sql/select/hive 同名文件逻辑一致）
 
 SET exec_mem_limit = 16G;
 SET enable_pipeline_engine = true;
 
--- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_single_follow_seq PARTITION (dt = '{{dt}}')
+-- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_single_follow_seq PARTITION (dt = '{{dt}}')
 WITH
-follow_raw AS (
-    SELECT user_id, following_uid, follow_time_ms
+heavy_follow_user AS (
+    SELECT user_id
     FROM ods_muslim.ods_muslim_ummah__ummah_follow_full
     WHERE is_delete = 0 AND dt = '{{dt}}'
-      AND follow_time_ms > 0
+    GROUP BY user_id
+    HAVING COUNT(*) >= 200
+),
+follow_raw AS (
+    SELECT f.user_id, f.following_uid, f.follow_time_ms
+    FROM ods_muslim.ods_muslim_ummah__ummah_follow_full f
+    LEFT JOIN heavy_follow_user h ON f.user_id = h.user_id
+    WHERE f.is_delete = 0 AND f.dt = '{{dt}}'
+      AND f.follow_time_ms > 0
+      AND h.user_id IS NULL
 ),
 -- 去掉「对方也关注我」的边，仅保留单向关注
 single_follow AS (
@@ -29,7 +39,7 @@ friend_edge AS (
     FROM ods_muslim.ods_muslim_ummah__ummah_friend_full
     WHERE is_delete = 0 AND dt = '{{dt}}'
     UNION
-    SELECT other_uid as u, user_id as v
+    SELECT other_uid AS u, user_id AS v
     FROM ods_muslim.ods_muslim_ummah__ummah_friend_full
     WHERE is_delete = 0 AND dt = '{{dt}}'
 ),
@@ -56,7 +66,6 @@ ranked AS (
         ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY follow_elapsed_sec DESC, target_uid ASC) AS rn
     FROM with_elapsed_sec
 )
-
 SELECT
     user_id,
     CONCAT(

@@ -3,7 +3,7 @@
 -- 对应任务：sql/ai_muslim_algo_social_single_follow_seq.sql
 -- 建议：每日 TRUNCATE + INSERT 或 REPLACE INTO
 
-CREATE TABLE IF NOT EXISTS muslim_recommend.ai_muslim_algo_social_single_follow_seq
+CREATE TABLE IF NOT EXISTS muslim_recommend.ai_muslim_algo_social_recall_single_follow_seq
 (
      user_id     BIGINT       NOT NULL COMMENT '用户id'
     ,follow_seq  JSON         NOT NULL COMMENT '单向关注序列，json格式，key为目标用户id，value为{"score":单向关注距今秒数（当前时间-follow_time_ms）}'

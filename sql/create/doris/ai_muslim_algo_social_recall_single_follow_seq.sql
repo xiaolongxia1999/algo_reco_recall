@@ -1,8 +1,8 @@
 -- Doris：用户单向关注 Top10（按 dt 分区，保留近 7 天便于分析；距今秒数在 follow_seq JSON 内）
 -- 库：ai_muslim
--- 对应任务：sql/ai_muslim_algo_social_single_follow_seq.sql
+-- 对应任务：sql/select/doris/ai_muslim_algo_social_recall_single_follow_seq.sql
 
-CREATE TABLE IF NOT EXISTS ai_muslim.ai_muslim_algo_social_single_follow_seq
+CREATE TABLE IF NOT EXISTS ai_muslim.ai_muslim_algo_social_recall_single_follow_seq
 (
      dt          VARCHAR(32)   COMMENT '分区日期，yyyy-MM-dd'
     ,user_id     BIGINT        COMMENT '用户id'
