@@ -1,0 +1,165 @@
+with exp as
+(
+    select userid, response_strategyflag as grp
+    from ods_muslim.ods_kafka_muslim_algo_biz_log_incr_explode
+    where dt between '{{start}}' and '{{end}}'
+        and scenario='post_recommend'
+        --and response_strategyflag in ("post-old-a", "post-old-a'", "post-old-b")     --todo:进入的实验组,需手动填
+    group by userid, response_strategyflag
+) ,daily_behave as
+(
+    select dt, grp, user_id, post_id, action_type
+    from (
+        select dt,user_id,post_id, post_oper_type as action_type    --2:曝光,3或4:点击
+        from ods_muslim.ods_kafka_yalla_muslim_chpostoperating_incr_explode
+        where dt between '{{start}}' and '{{end}}'
+            and post_oper_type in (2, 3, 4) --todo:确认下is_exposure=0怎么来的。为什么有曝光=0，浏览为1的。
+        union all
+        --todo: 点赞对不上(07-01,数分25.5万,此处仅23.9万),参考数分sql，还缺一块
+        select dt, prayer as user_id, post_id, 5 as action_type --5:点赞
+        from (
+            select dt, prayer, post_id, if(to_date(create_time)=dt, 1, 0) as pray_the_day   --当天点赞
+            from ods_muslim.ods_muslim_ummah__ummah_pray_post_full --todo:为什么还有帖子点赞
+            where dt between '{{start}}' and '{{end}}'
+        ) t1
+        where pray_the_day = 1
+        group by dt,prayer,post_id
+        union all
+        --todo: 不加parent_comment_id,能和数分对上
+        select dt, comment_author as user_id, post_id, 7 as action_type  --7:评论
+        from (
+            select dt, comment_author, post_id, if(to_date(create_time)=dt, 1, 0) as comment_the_day   --当天评论
+            from ods_muslim.ods_muslim_ummah__ummah_comment_full
+            where dt between '{{start}}' and '{{end}}'
+                and (parent_comment_id is null or parent_comment_id='')  --todo:一级评论。确认数分的1.9万评论是否包含当天所有一二级评论,为啥要用current_date
+        ) t2
+        where comment_the_day=1
+        group by dt,comment_author,post_id
+
+    ) t_0
+    left join exp
+    on t_0.user_id=exp.userid
+), page_stay_time as (
+    --ummah模块停留时长
+    select grp as grp1
+          ,sum(durations) as total_durations    --ummah模块总停留时长
+          ,count(distinct user_id) as stay_user_count  --ummah有停留人数
+          ,sum(if(durations_video!=0.0, 1, 0)) as play_user_count --视频播放人数
+          ,sum(durations_video) as total_durations_video    --视频播放时长
+          ,sum(durations_video_trunc) as total_durations_video_trunc    --视频播放时长(单视频最长1小时)
+    from (
+        select dt,t_s1.user_id as user_id,grp
+              ,if(durations is not null, durations, 0.0) as durations
+              ,if(durations_video is not null, durations_video, 0.0) as durations_video
+              ,if(durations_video_trunc is not null, durations_video_trunc, 0.0) as durations_video_trunc
+        from (
+            select dt
+                  ,user_id
+                  ,sum(if(durations is not null, durations, 0.0)) as durations  --ummah feed流各页面总时长
+                  ,sum(if(durations is not null and current_page_name='postimage', durations, 0.0)) as durations_video
+                  ,sum(if(durations is not null and current_page_name='postimage', if(durations>=3600, 3600, durations), 0.0)) as durations_video_trunc
+            from dwd_muslim.dwd_muslim_sailfish_biz_buried_page_quit_explode_duration_incr
+            where dt between '{{start}}' and '{{end}}'
+            and current_page_name in ('ummah', 'postinfo', 'postimage')  --各页面时长加总，todo:tab页可能也要带上，following页是否要消除
+            group by dt, user_id
+        ) t_s1
+        left join exp
+        on t_s1.user_id=exp.userid
+    ) t_s2
+    group by grp
+)
+
+select
+      --pv
+     'total'                      as `活跃日期`
+    ,pv.grp                       as `实验分组`
+    ,`实验进组用户数`
+    ,`曝光数(uv)`
+    ,`浏览数(uv)`
+    ,`评论数(uv)`
+    ,`点赞数(uv)`
+    ,`曝光数(pv)`
+    ,`浏览数(pv)`
+    ,`评论数(pv)`
+    ,`点赞数(pv)`
+    --uv
+    ,round( `曝光浏览率(uv)`, 4) as `曝光浏览率(uv)`
+    ,round( `曝光评论率(uv)`, 4) as `曝光评论率(uv)`
+    ,round( `曝光点赞率(uv)`, 4) as `曝光点赞率(uv)`
+    ,round( `曝光浏览率(pv)`, 4) as `曝光浏览率(pv)`
+    ,round( `曝光评论率(pv)`, 4) as `曝光评论率(pv)`
+    ,round( `曝光点赞率(pv)`, 4) as `曝光点赞率(pv)`
+    --人均量
+    ,`曝光数(pv)` / `实验进组用户数`  as `人均曝光数`
+    ,`浏览数(pv)` / `实验进组用户数`  as `人均浏览数`
+    ,`评论数(pv)` / `实验进组用户数`  as `人均评论数`
+    ,`点赞数(pv)` / `实验进组用户数`  as `人均点赞数`
+    --ummah页面停留时长
+    ,stay_user_count                                                as `ummah页停留人数`
+    ,round(pst.total_durations / `实验进组用户数`, 2)                  as `人均ummah页停留时长(所有进组用户)`
+    ,round(pst.total_durations / stay_user_count, 2)                as `人均ummah页停留时长(有停留用户)`
+    --视频播放时长
+    ,play_user_count                                                as `视频播放人数`
+    ,round(pst.total_durations_video / `实验进组用户数`, 2)           as `人均视频播放时长(所有进组用户)`
+    ,round(pst.total_durations_video / play_user_count, 2)          as `人均视频播放时长(有播放用户)`
+    ,round(pst.total_durations_video_trunc / `实验进组用户数`, 2)     as `人均视频播放时长_单视频最长1小时(所有进组用户)`
+    ,round(pst.total_durations_video_trunc / play_user_count, 2)    as `人均视频播放时长_单视频最长1小时(有播放用户)`
+from (
+    --pv
+    select
+        pv0.grp                     as grp
+        ,exp_user_cnt               as `实验进组用户数`
+        ,exposure_cnt               as `曝光数(pv)`
+        ,click_cnt                  as `浏览数(pv)`
+        ,pray_cnt                   as `点赞数(pv)`
+        ,comment_cnt                as `评论数(pv)`
+        ,click_cnt   / exposure_cnt as `曝光浏览率(pv)`
+        ,pray_cnt    / exposure_cnt as `曝光点赞率(pv)`
+        ,comment_cnt / exposure_cnt as `曝光评论率(pv)`
+    from (
+        select
+              daily_behave.grp                                  as grp
+             ,sum(if(action_type=2,1,0))                        as exposure_cnt
+             ,sum(if(action_type=3 or action_type=4,1,0))       as click_cnt
+             ,sum(if(action_type=5,1,0))                        as pray_cnt
+             ,sum(if(action_type=7,1,0))                        as comment_cnt
+        from daily_behave
+        group by grp
+    ) pv0
+    left join (
+        select grp, count(distinct userid) as exp_user_cnt
+        from exp group by grp
+    ) euc
+    on pv0.grp=euc.grp
+) pv
+left join (
+    --uv
+    --todo: 07-01，人数与数分都对不上（除浏览数）
+    select
+           grp
+          ,count(distinct user_id)          as `曝光数(uv)`
+          ,sum(is_click)                    as `浏览数(uv)`
+          ,sum(is_pray)                     as `点赞数(uv)`
+          ,sum(is_comment)                  as `评论数(uv)`
+          ,sum(is_click) / count(1)         as `曝光浏览率(uv)`
+          ,sum(is_pray) / count(1)          as `曝光点赞率(uv)`
+          ,sum(is_comment) / count(1)       as `曝光评论率(uv)`
+    from (
+        select
+                grp
+               ,user_id
+               ,max(if(action_type=3 or action_type=4,1,0))   as is_click
+               ,max(if(action_type=5,1,0))                    as is_pray
+               ,max(if(action_type=7,1,0))                    as is_comment
+          from daily_behave
+          group by grp, user_id
+    ) t1
+    group by grp
+) uv
+on pv.grp=uv.grp
+left join page_stay_time pst
+on pv.grp=pst.grp1
+
+--left join video_play_time vpt
+--on pv.grp=vpt.grp1
+order by pv.grp asc

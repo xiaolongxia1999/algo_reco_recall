@@ -6,7 +6,7 @@
 CREATE TABLE IF NOT EXISTS muslim_recommend.ai_muslim_algo_social_recall_common_friend_seq
 (
      user_id     BIGINT       NOT NULL COMMENT '用户id'
-    ,friend_seq  JSON         NOT NULL COMMENT '有过共同好友的用户序列，json格式，key为目标用户id，value为{"score":共同好友数}'
+    ,friend_seq  varchar(500)          NOT NULL COMMENT '有过共同好友的用户序列，json格式，key为目标用户id，value为{"score":共同好友数}'
     ,update_time DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间'
     ,PRIMARY KEY (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户共同好友推荐Top10（线上当天）';

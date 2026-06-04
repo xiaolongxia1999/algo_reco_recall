@@ -1,4 +1,5 @@
 -- 任务: 为每个用户计算 10 个有过共同关注的其他用户序列
+-- 总量: 647398
 -- 数据格式：
 -- common_follow_seq：{"62334234":{"score":1.0,"uid":37957213},...}
 -- 过滤：
@@ -7,6 +8,7 @@
 --   3) 碰撞阶段 user_id < target_user_id 去重后再展开，join 中间量约减半
 -- 引擎: Hive（与 sql/select/doris 同名文件逻辑一致；JSON 聚合用 COLLECT_LIST + CONCAT_WS）
 -- 调参: eligible_followee 中 fan_cnt < 500 可按数据分布调整
+
 
 -- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_common_follow_seq PARTITION (dt = '{{dt}}')
 WITH
