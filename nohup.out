@@ -1,0 +1,9 @@
+
+
+nohup bash bin/run_day_workflow.sh "recall_als_2507_test" &
+
+tail -f log/daily/train_2026-03-31.log -n 500
+
+
+
+CREATE TABLE `ai_muslim_algo_rec_recall_post_list_txt`( `user_id` string COMMENT '', `post_list` string COMMENT '', `recall_partition` string COMMENT '', `create_time` string COMMENT '', `update_time` string COMMENT '') COMMENT '' PARTITIONED BY ( `dt` string) ROW FORMAT SERDE 'org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe' WITH SERDEPROPERTIES ( ) STORED AS INPUTFORMAT 'org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat' OUTPUTFORMAT 'org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat' LOCATION 'hdfs://eu-dw-aliyun/user/hive/warehouse/ai_muslim.db/ai_muslim_algo_rec_recall_post_list_txt' TBLPROPERTIES ( 'owner'='root', 'transient_lastDdlTime'='1769570877', 'parquet.compression'='snappy', 'doris.version'='doris-3.0.8-rc01-09b0cc49a6', 'doris.file_format'='parquet')

@@ -1,0 +1,6 @@
+datasource:
+  muslim_recommend:
+    url: jdbc:mysql://muslim-mysql-fat.aliyun-fatdb.yallalive.cn:5307/muslim_recommend
+    username: fat_recommend_rw_v2310
+    password: hcqfZ9__Gibmy_2H
+    driver-class-name: com.mysql.jdbc.Driver # 3.2.0开始支持SPI可省略此配置
