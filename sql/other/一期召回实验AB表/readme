@@ -1,0 +1,17 @@
+一期召回AB实验结果表（没按照实验进组用户）
+暂时先以此为准
+
+muslim
+1.实时兴趣语义召回。人均曝光 +8.3%，人均浏览+8.6%，人均点赞+3.8%，人均视频播放时长+5.1%。
+    有一些优化点：扩大到新用户；实时兴趣召回方式，先平均再检索，变为先检索再合并；视频流是否也可以
+ludo
+1.ludo_new场景的召回收入转化分析。发现：top2流量的召回源，送礼收入较低（占40%流量，但；而有一路价值较高，pv
+2.收入分析。
+
+
+
+具体而言：
+1. 高潜力的：但曝光占比(pv)极低，0.1%。 recallUserLongPreferRoomTopMatchIMPL、recallUserFriendTopMatchIMPL
+  2. 价值较低、但曝光占比(pv)最高，top2，各占20%。activeNewRoomMatchIMPL、activeOldRoomMatchIMPL
+  3. 价值最高的一路（收入、各种转化都非常高），userPreferRealTimeMatchIMPL
+	pv占比10%，能超越第2点的2路吗。
