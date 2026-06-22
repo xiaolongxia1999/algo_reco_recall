@@ -1,11 +1,14 @@
--- 任务：用户对「单向关注」对象的 Top10（排除互关、排除好友）
--- 总量: 1376909
--- 过滤：
---   a. 被对方关注：若 B 也关注 A，则 A→B 不算单向关注，丢弃
---   b. 好友：若 A、B 在好友表有一条边（任一侧），则丢弃
---   c. 关注列表条数 >= 200 的用户不参与计算
--- 输出：user_id, follow_seq（json：目标用户id -> {"score":单向关注距今秒数}）, dt
--- 引擎: Hive（与 sql/select/doris 同名文件逻辑一致）
+-- 社交推荐-加好友场景召回（单向关注）
+-- 前置:
+--      ods_muslim.ods_muslim_ummah__ummah_follow_full
+--      ods_muslim.ods_muslim_ummah__ummah_friend_full
+
+set hive.auto.convert.join=false;
+set hive.execution.engine=spark;
+set mapreduce.map.java.opts=-Xmx16384m;
+set mapreduce.map.memory.mb=16384;
+set mapreduce.reduce.java.opts=-Xmx16384m;
+set mapreduce.reduce.memory.mb=16384;
 
 WITH
 heavy_follow_user AS (

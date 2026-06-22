@@ -1,12 +1,13 @@
--- 任务: 共同好友数
--- 总量: 396425
--- 数据格式:
--- friend_seq: {"58230788":{"score":1.0},"91369489":{"score":1.0},...}
--- 过滤：
---   1) 好友列表条数 >= 200 的用户不参与计算（出度）
---   2) 被加好友数（碰撞枢纽 friend_id 度数）>= 500 不参与碰撞（入度，避免大号 O(k²) 笛卡尔爆炸）
--- 引擎: Hive（与 sql/select/doris 同名文件逻辑一致）
--- 调参: eligible_friend_pivot 中 pivot_cnt < 500 可按数据分布调整
+-- 社交推荐-加好友场景召回（共同好友）
+-- 前置:
+--      ods_muslim.ods_muslim_ummah__ummah_friend_full
+
+set hive.auto.convert.join=false;
+set hive.execution.engine=spark;
+set mapreduce.map.java.opts=-Xmx16384m;
+set mapreduce.map.memory.mb=16384;
+set mapreduce.reduce.java.opts=-Xmx16384m;
+set mapreduce.reduce.memory.mb=16384;
 
 WITH
 daily_friend AS (

@@ -1,14 +1,13 @@
--- 任务: 为每个用户计算 10 个有过共同关注的其他用户序列
--- 总量: 647398
--- 数据格式：
--- common_follow_seq：{"62334234":{"score":1.0,"uid":37957213},...}
--- 过滤：
---   1) 关注列表条数 >= 200 的用户不参与计算（出度）
---   2) 被关注人粉丝数 >= 500 不参与碰撞（入度，避免大号 O(k²) 笛卡尔爆炸）
---   3) 碰撞阶段 user_id < target_user_id 去重后再展开，join 中间量约减半
--- 引擎: Hive（与 sql/select/doris 同名文件逻辑一致；JSON 聚合用 COLLECT_LIST + CONCAT_WS）
--- 调参: eligible_followee 中 fan_cnt < 500 可按数据分布调整
+-- 社交推荐-加好友场景召回（共同关注）
+-- 前置:
+--      ods_muslim.ods_muslim_ummah__ummah_follow_full
 
+set hive.auto.convert.join=false;
+set hive.execution.engine=spark;
+set mapreduce.map.java.opts=-Xmx16384m;
+set mapreduce.map.memory.mb=16384;
+set mapreduce.reduce.java.opts=-Xmx16384m;
+set mapreduce.reduce.memory.mb=16384;
 
 WITH
 daily_follow AS (
