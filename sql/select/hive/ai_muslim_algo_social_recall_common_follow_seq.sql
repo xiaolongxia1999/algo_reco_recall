@@ -10,7 +10,6 @@
 -- 调参: eligible_followee 中 fan_cnt < 500 可按数据分布调整
 
 
--- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_common_follow_seq PARTITION (dt = '{{dt}}')
 WITH
 daily_follow AS (
     SELECT user_id, following_uid
@@ -75,6 +74,7 @@ json_rows AS (
     DISTRIBUTE BY user_id
     SORT BY user_id, common_count DESC, target_user_id ASC
 )
+-- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_common_follow_seq PARTITION (dt = '{{dt}}')
 SELECT
     user_id,
     CONCAT(

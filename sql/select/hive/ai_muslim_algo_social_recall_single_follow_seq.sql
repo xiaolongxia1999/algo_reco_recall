@@ -7,7 +7,6 @@
 -- 输出：user_id, follow_seq（json：目标用户id -> {"score":单向关注距今秒数}）, dt
 -- 引擎: Hive（与 sql/select/doris 同名文件逻辑一致）
 
--- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_single_follow_seq PARTITION (dt = '{{dt}}')
 WITH
 heavy_follow_user AS (
     SELECT user_id
@@ -73,6 +72,8 @@ json_rows AS (
     DISTRIBUTE BY user_id
     SORT BY user_id, follow_elapsed_sec DESC, target_uid ASC
 )
+
+-- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_single_follow_seq PARTITION (dt = '{{dt}}')
 SELECT
     user_id,
     CONCAT(

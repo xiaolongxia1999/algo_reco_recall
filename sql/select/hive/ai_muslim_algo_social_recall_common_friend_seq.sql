@@ -8,7 +8,6 @@
 -- 引擎: Hive（与 sql/select/doris 同名文件逻辑一致）
 -- 调参: eligible_friend_pivot 中 pivot_cnt < 500 可按数据分布调整
 
--- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_common_friend_seq PARTITION (dt = '{{dt}}')
 WITH
 daily_friend AS (
     SELECT user_id, other_uid AS friend_id
@@ -74,6 +73,7 @@ json_rows AS (
     DISTRIBUTE BY user_id
     SORT BY user_id, common_count DESC, target_user_id ASC
 )
+-- INSERT OVERWRITE TABLE ai_muslim.ai_muslim_algo_social_recall_common_friend_seq PARTITION (dt = '{{dt}}')
 SELECT
     user_id,
     CONCAT(
