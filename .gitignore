@@ -7,3 +7,5 @@ log
 tmp
 *__pycache__*
 *.init
+.DS_Store
+*/.DS_Store

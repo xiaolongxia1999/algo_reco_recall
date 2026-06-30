@@ -60,8 +60,8 @@ doris_write:
 mysql:
   host: '172.28.230.242'
   port: 5306
-  user: 'prod_algo_crawl_rw_v2601'
-  password: 'b_zLy3c_e_cmxZM0'
+  user: 'prod_algo_crawl_rw_v2606'
+  password: 'r0MF_zLonl9v__xa'
   database: 'muslim_recommend'
   driver: 'com.mysql.jdbc.Driver'
   server_utc_zone: 8
